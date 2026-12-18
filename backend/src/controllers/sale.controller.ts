@@ -36,10 +36,12 @@ export const salesWebhook = h(async (req, res) => {
 
   // Sem UTMs no checkout? Recupera-as do último evento do pixel deste visitante.
   if (!utm.utm_campaign && !utm.utm_source && visitorId) {
-    const ev = await prisma.pixelEvent.findFirst({
-      where: { userId: uid, data: { path: ['visitorId'], equals: String(visitorId) } },
-      orderBy: { createdAt: 'desc' },
-    });
+    // último evento deste visitante que trouxe UTMs (eventos posteriores podem vir sem elas)
+    const [ev] = await prisma.$queryRaw<{ data: any; clickId: string | null }[]>`
+      SELECT data, "clickId" FROM "PixelEvent"
+      WHERE "userId" = ${uid} AND data->>'visitorId' = ${String(visitorId)}
+        AND (data->'utm'->>'utm_campaign' IS NOT NULL OR data->'utm'->>'utm_source' IS NOT NULL)
+      ORDER BY "createdAt" DESC LIMIT 1`;
     const d = (ev?.data ?? {}) as Record<string, any>;
     for (const k of UTM_KEYS) utm[k] ??= d.utm?.[k];
     clickId ??= ev?.clickId ?? undefined;
