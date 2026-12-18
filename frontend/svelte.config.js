@@ -5,7 +5,7 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 const config = {
   preprocess: vitePreprocess(),
   kit: {
-    adapter: adapter({ runtime: 'nodejs20.x', regions: ['fra1'] }),
+    adapter: adapter({ runtime: 'nodejs22.x', regions: ['fra1'] }),
     alias: { $components: 'src/lib/components' },
   },
 };
