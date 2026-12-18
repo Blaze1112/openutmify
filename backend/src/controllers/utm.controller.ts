@@ -1,36 +1,39 @@
-import { Request, Response } from 'express';
 import { prisma } from '../utils/prisma';
+import { h, userId } from '../lib/http';
+import { num, round2 } from '../lib/period';
+import { salesWhere } from '../lib/sales';
 
-export const getUtmReport = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const userId = (req as any).user?.id;
-    const { groupBy = 'utm_campaign', product, account } = req.query;
-
-    const sales = await prisma.sale.findMany({
-      where: { userId },
-    });
-
-    const grouped: Record<string, { vendas: number; cpa: number; gastos: number; faturamento: number; lucro: number }> = {};
-
-    sales.forEach((s: any) => {
-      const key = s[groupBy as keyof typeof s] as string || 'Não definido';
-      if (!grouped[key]) grouped[key] = { vendas: 0, cpa: 0, gastos: 0, faturamento: 0, lucro: 0 };
-      grouped[key].vendas += 1;
-      grouped[key].gastos += Number(s.cost);
-      grouped[key].faturamento += Number(s.revenue);
-      grouped[key].lucro += Number(s.profit);
-    });
-
-    Object.keys(grouped).forEach((key) => {
-      const g = grouped[key];
-      g.cpa = g.gastos / (g.vendas || 1);
-    });
-
-    res.json({
-      resultados: Object.entries(grouped).map(([key, value]) => ({ [groupBy as string]: key, ...value })),
-      total: sales.length,
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+const GROUPS: Record<string, 'utmSource' | 'utmMedium' | 'utmCampaign' | 'utmContent' | 'utmTerm' | 'product' | 'paymentMethod'> = {
+  utm_source: 'utmSource', utm_medium: 'utmMedium', utm_campaign: 'utmCampaign', utm_content: 'utmContent',
+  utm_term: 'utmTerm', product: 'product', payment: 'paymentMethod',
 };
+
+export const getUtmReport = h(async (req, res) => {
+  const uid = userId(req);
+  const groupBy = String(req.query.groupBy ?? 'utm_campaign');
+  const field = GROUPS[groupBy] ?? 'utmCampaign';
+  const sales = await prisma.sale.findMany({ where: salesWhere(req, uid) });
+
+  const g: Record<string, { vendas: number; aprovadas: number; pendentes: number; reembolsadas: number; faturamento: number; custos: number; lucro: number }> = {};
+  for (const s of sales) {
+    const key = (s[field] as string | null) || 'Não definido';
+    g[key] ??= { vendas: 0, aprovadas: 0, pendentes: 0, reembolsadas: 0, faturamento: 0, custos: 0, lucro: 0 };
+    const b = g[key];
+    b.vendas += 1;
+    if (s.saleType === 'APROVADA') {
+      b.aprovadas += 1;
+      b.faturamento = round2(b.faturamento + num(s.revenue));
+      b.custos = round2(b.custos + num(s.cost));
+      b.lucro = round2(b.lucro + num(s.revenue) - num(s.cost));
+    } else if (s.saleType === 'PENDENTE') b.pendentes += 1;
+    else if (s.saleType === 'REEMBOLSADA') b.reembolsadas += 1;
+  }
+
+  res.json({
+    groupBy,
+    resultados: Object.entries(g)
+      .map(([chave, v]) => ({ chave, ...v, ticketMedio: v.aprovadas ? round2(v.faturamento / v.aprovadas) : 0 }))
+      .sort((a, b) => b.faturamento - a.faturamento),
+    total: sales.length,
+  });
+});

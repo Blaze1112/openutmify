@@ -1,16 +1,18 @@
 import { Request, Response, NextFunction } from 'express';
+import { Prisma } from '@prisma/client';
 
-export const errorHandler = (
-  err: any,
-  _req: Request,
-  res: Response,
-  _next: NextFunction
-): void => {
-  console.error('Erro:', err.message);
+export const errorHandler = (err: any, _req: Request, res: Response, _next: NextFunction): void => {
+  let status = err.statusCode || err.status || 500;
+  let message = err.message || 'Erro interno do servidor';
 
-  const statusCode = err.statusCode || 500;
-  res.status(statusCode).json({
-    error: err.message || 'Erro interno do servidor',
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === 'P2002') { status = 409; message = 'Registo duplicado'; }
+    else if (err.code === 'P2025') { status = 404; message = 'Registo não encontrado'; }
+  }
+  if (err.type === 'entity.parse.failed') { status = 400; message = 'JSON inválido'; }
+
+  if (status >= 500) console.error('Erro:', err);
+  res.status(status).json({
+    error: status >= 500 && process.env.NODE_ENV === 'production' ? 'Erro interno do servidor' : message,
   });
 };

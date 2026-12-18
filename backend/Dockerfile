@@ -1,15 +1,10 @@
 FROM node:20-alpine
-
 WORKDIR /app
-
+RUN apk add --no-cache openssl
 COPY package.json package-lock.json* ./
-RUN npm install
-
 COPY prisma ./prisma/
-RUN npx prisma generate
-
+RUN npm ci || npm install
 COPY . .
-
+RUN npm run build
 EXPOSE 3333
-
-CMD ["sh", "-c", "npx prisma migrate deploy && npm run dev"]
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]

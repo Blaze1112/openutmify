@@ -1,0 +1,1 @@
+import{s as e,o as s}from"../chunks/dsHApqRs.js";import{S as n,i as r}from"../chunks/4lLGw7Pl.js";import{g as a}from"../chunks/DOegmo3P.js";function i(o){return s(()=>a("/dashboard/resumo",{replaceState:!0})),[]}class c extends n{constructor(t){super(),r(this,t,i,null,e,{})}}export{c as component};

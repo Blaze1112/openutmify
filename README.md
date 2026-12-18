@@ -1,174 +1,88 @@
-# UTMify Clone — Estrutura Completa (Front + Backend)
+# OpenUTM
 
-Cópia funcional da plataforma de trackeamento avançado / server-side tracking do UTMify, reconstruída com base na engenharia reversa do webapp original (app.utmify.com.br).
-
-## Stack
+Tracking de UTMs e atribuição de vendas: um pixel para o site, um webhook para a plataforma de checkout
+e um dashboard que cruza vendas com gastos em anúncios (lucro, ROAS, CPA por campanha, UTM e dia).
 
 | Camada | Tecnologia |
-|--------|-----------|
-| Front-end | SvelteKit + Tailwind CSS + Chart.js |
-| Back-end | Node.js + TypeScript + Express |
-| Banco | PostgreSQL + Prisma ORM |
-| Cache/Filas | Redis (preparado para BullMQ) |
-| Autenticação | JWT + bcrypt + 2FA (estrutura pronta) |
-| Containerização | Docker + Docker Compose |
+|---|---|
+| Dashboard | SvelteKit 2 + Tailwind (Vercel) |
+| API | Node 20 + Express + TypeScript (Vercel Functions) |
+| Base de dados | PostgreSQL (Supabase) + Prisma |
 
-## Estrutura de Pastas
+O dashboard faz proxy de `/api/*` para a API, por isso tudo — dashboard, pixel e webhooks — fica num só domínio.
 
-```
-utmify-clone/
-├── docker-compose.yml
-├── README.md
-├── backend/
-│   ├── Dockerfile
-│   ├── .env.example
-│   ├── package.json
-│   ├── tsconfig.json
-│   ├── prisma/
-│   │   ├── schema.prisma      (modelo de dados completo)
-│   │   └── seed.ts            (dados de exemplo)
-│   └── src/
-│       ├── index.ts           (servidor Express)
-│       ├── utils/prisma.ts    (cliente Prisma singleton)
-│       ├── middleware/
-│       │   ├── auth.ts        (JWT verify + generateToken)
-│       │   └── error.ts       (handler global de erros)
-│       ├── controllers/
-│       │   ├── auth.controller.ts
-│       │   ├── campaign.controller.ts
-│       │   ├── dashboard.controller.ts
-│       │   ├── event.controller.ts
-│       │   ├── utm.controller.ts
-│       │   └── report.controller.ts
-│       ├── services/
-│       │   └── auth.service.ts
-│       └── routes/
-│           ├── auth.routes.ts
-│           ├── campaign.routes.ts
-│           ├── dashboard.routes.ts
-│           ├── event.routes.ts
-│           ├── utm.routes.ts
-│           └── report.routes.ts
-└── frontend/
-    ├── Dockerfile
-    ├── package.json
-    ├── svelte.config.js
-    ├── vite.config.js
-    ├── tailwind.config.js
-    ├── postcss.config.js
-    ├── tsconfig.json
-    └── src/
-        ├── app.css            (Tailwind + componentes customizados)
-        ├── app.html
-        ├── routes/
-        │   ├── +layout.svelte         (root, importa CSS)
-        │   ├── +page.svelte           (login)
-        │   └── dashboard/
-        │       ├── +layout.svelte     (sidebar + header)
-        │       ├── resumo/+page.svelte (dashboard principal)
-        │       ├── meta/+page.svelte  (campanhas Meta)
-        │       ├── utms/+page.svelte  (relatório de UTMs)
-        │       └── eventos/+page.svelte (funil do pixel)
-        └── lib/
-            ├── components/
-            │   ├── Sidebar.svelte
-            │   ├── KpiCard.svelte
-            │   └── ...
-            ├── stores/
-            └── utils/
+## Como funciona
+
+1. **Pixel** — `<script async src="https://SEU-DOMINIO/api/pixel.js" data-key="CHAVE"></script>`
+   guarda as UTMs/click IDs do anúncio (30 dias), envia `PageView`, expõe `openutm.track('Lead')`
+   e acrescenta as UTMs + `sck=<visitante>` aos links para outros domínios (checkout).
+2. **Webhook de vendas** — `POST /api/webhooks/sales/:chave` (JSON). Idempotente por `order_id`:
+   reenvios actualizam o estado (pendente → aprovada → reembolsada). Sem UTMs no corpo, recupera-as
+   do último evento do pixel do mesmo visitante (`sck`).
+3. **Atribuição** — a venda liga-se à campanha cujo nome (ou ID) bate com `utm_campaign`
+   (aceita `Nome|ID`, ex.: `{{campaign.name}}|{{campaign.id}}` na Meta).
+4. **Gastos** — registados por campanha e por dia no dashboard (até existir sincronização com as redes).
+
+Corpo aceite pelo webhook:
+
+```json
+{
+  "order_id": "PED-1001",
+  "status": "approved",
+  "amount": 97.0,
+  "net_amount": 90.5,
+  "product": "Nome do produto",
+  "payment_method": "pix",
+  "utm_source": "facebook",
+  "utm_campaign": "Minha Campanha|1234567890",
+  "sck": "id-do-visitante"
+}
 ```
 
-## Funcionalidades Implementadas
+## API
 
-### Front-end
-- [x] Login / autenticação com JWT (armazenado em localStorage)
-- [x] Sidebar de navegação (Resumo, Meta, Google, Kwai, TikTok, Taboola, UTMs, Regras, Taxas, Despesas, Relatórios, Pedidos, Eventos, Notificações, Assinatura, Minha conta, Avançado, etc.)
-- [x] Dashboard Resumo com KPIs (Faturamento Líquido, Lucro, ROAS, MRR, ARR, Taxa de Churn, Assinantes Ativos, Custo por Lead)
-- [x] Gráfico de Lucro por Horário (00:00–23:00)
-- [x] Vendas por Pagamento (Pix, Cartão, Boleto)
-- [x] Tabela de campanhas Meta com toggle de status (ligar/desligar)
-- [x] Filtros: Nome, Status, Período, Conta de Anúncio, Produto
-- [x] Relatório de UTMs (agrupado por utm_campaign, fonte, meio, produto, conta)
-- [x] Eventos do pixel (PageView, ViewContent, Lead, AddToCart, InitiateCheckout, Purchase)
-- [x] Tema escuro por padrão, seletor claro/escuro
+| Método | Rota | |
+|---|---|---|
+| POST | `/api/auth/register` · `/api/auth/login` | conta e sessão (JWT) |
+| GET/PATCH | `/api/auth/me` | perfil, mudar nome/senha |
+| POST | `/api/auth/me/rotate-key` | nova chave do pixel/webhook |
+| GET | `/api/dashboard/summary` · `/profit-by-hour` · `/filters` | KPIs (aceitam `start`, `end`, `tz`, `platform`, `product`, `source`, `accountId`) |
+| GET/POST | `/api/campaigns` · `/api/campaigns/accounts` | campanhas e contas de anúncio |
+| PATCH | `/api/campaigns/:id/status` · `/budget` | ligar/pausar, orçamento |
+| PUT | `/api/campaigns/:id/metrics` | gasto diário `{date, spend, impressions, clicks}` |
+| GET/POST/DELETE | `/api/sales` | pedidos |
+| GET | `/api/utms/report?groupBy=utm_campaign` · `/api/reports/daily` | relatórios |
+| GET | `/api/events` · `/api/events/funnel` | eventos do pixel |
+| POST | `/api/events/track` | **público** — eventos do pixel / server-to-server |
+| POST | `/api/webhooks/sales/:chave` | **público** — vendas |
+| GET | `/api/pixel.js` · `/api/health` | script do pixel, estado |
 
-### Back-end
-- [x] `POST /api/auth/register` — Cadastro
-- [x] `POST /api/auth/login` — Login (retorna JWT)
-- [x] `GET /api/auth/me` — Perfil do usuário logado
-- [x] `GET /api/campaigns` — Listar campanhas (com filtros)
-- [x] `GET /api/campaigns/accounts` — Contas de anúncio conectadas
-- [x] `GET /api/campaigns/:id` — Detalhe da campanha
-- [x] `PATCH /api/campaigns/:id/status` — Ligar/desligar campanha
-- [x] `PATCH /api/campaigns/:id/budget` — Atualizar orçamento
-- [x] `GET /api/dashboard/summary` — KPIs do resumo
-- [x] `GET /api/dashboard/profit-by-hour` — Lucro por hora
-- [x] `POST /api/events/track` — Receber evento do pixel (client ou S2S)
-- [x] `GET /api/events/` — Listar eventos
-- [x] `GET /api/events/funnel` — Funil de eventos
-- [x] `GET /api/utms/report` — Relatório de UTMs
-- [x] `GET /api/reports/daily` — Relatório diário
-
-### Banco de dados (Prisma)
-- [x] User, AdAccount, Campaign, AdSet, Ad
-- [x] PixelEvent, Sale, CampaignMetric
-- [x] Subscription, Rule, NotificationSetting
-
-## Como Rodar
-
-### Opção 1: Docker Compose (recomendado)
+## Desenvolvimento local
 
 ```bash
-cd C:/Users/asus/utmify-clone
-
-# Copie o arquivo de ambiente do backend
-cp backend/.env.example backend/.env
-
-# Suba todos os serviços
-docker-compose up --build
+docker compose up --build        # Postgres + API (3333) + dashboard (5173)
+docker compose exec backend npx prisma migrate deploy
+docker compose exec backend npm run prisma:seed   # dados de demonstração
 ```
 
-Acessos:
-- Front-end: http://localhost:5173
-- Back-end API: http://localhost:3333
-- Health check: http://localhost:3333/health
-- Banco (PostgreSQL): localhost:5432 (usuário: utmify, senha: utmify123, banco: utmify)
+Sem Docker: `cd backend && cp .env.example .env && npm i && npx prisma migrate deploy && npm run dev`
+e noutro terminal `cd frontend && npm i && API_URL=http://localhost:3333 npm run dev`.
 
-### Opção 2: Manual (sem Docker)
+## Deploy (Vercel + Supabase)
 
-**Back-end:**
-```bash
-cd backend
-cp .env.example .env
-# Edite o DATABASE_URL se necessário
-npm install
-npx prisma generate
-npx prisma migrate dev --name init
-npm run prisma:seed   # popula dados de exemplo
-npm run dev           # roda na porta 3333
-```
+Dois projectos Vercel a partir deste repositório:
 
-**Front-end:**
-```bash
-cd frontend
-npm install
-npm run dev           # roda na porta 5173
-```
+- **API** — Root Directory `backend`, framework Express. Variáveis: `DATABASE_URL` (pooler Supabase, porta 6543,
+  `?pgbouncer=true&connection_limit=1`), `DIRECT_URL` (porta 5432), `JWT_SECRET`, `NODE_ENV=production`,
+  `FRONTEND_URL` e `PUBLIC_URL` (URL do dashboard).
+- **Dashboard** — Root Directory `frontend`, framework SvelteKit. Variável: `API_URL` (URL do projecto da API).
 
-### Credenciais de teste (após seed)
+Migrations: `cd backend && npx prisma migrate deploy` com `DIRECT_URL` definido. As tabelas têm RLS ligado sem
+políticas, para que a API REST pública do Supabase não lhes aceda; só a API (role `prisma`) as lê.
 
-- E-mail: `matuevampiro123@gmail.com`
-- Senha: `Didier!semana1973!`
+## Próximos passos
 
-## Próximos Passos Sugeridos
-
-1. Conectar OAuth real das redes (Meta, Google, TikTok, Taboola, Kwai)
-2. Implementar webhooks de Conversions API (Meta CAPI, Google Ads, etc.)
-3. Adicionar exportação CSV/Excel nos relatórios
-4. Implementar notificações push (app móvel / PWA)
-5. Adicionar regras de automação (ligar/desligar campanhas por CPA/ROAS)
-6. Integrar Stripe ou similar para cobrança de assinaturas
-
-## Licença
-
-Projeto de estudo/reconstrução baseado em engenharia reversa do UTMify. Não é afiliado ao UTMify oficial.
+- OAuth e sincronização de gastos com Meta / Google / TikTok (precisa de apps aprovadas em cada rede).
+- Envio de conversões server-side (Meta CAPI, Google Enhanced Conversions) a partir dos eventos e vendas.
+- Mapeamentos dedicados por plataforma de checkout e validação de assinatura dos webhooks.
+- Regras automáticas (pausar por CPA/ROAS), notificações e recuperação de senha por e-mail.

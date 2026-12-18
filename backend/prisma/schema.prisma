@@ -1,10 +1,12 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model User {
@@ -15,11 +17,11 @@ model User {
   role              String    @default("USER")
   twoFactorEnabled  Boolean   @default(false)
   twoFactorSecret   String?
+  apiKey            String    @unique @default(uuid())
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
   adAccounts        AdAccount[]
-  campaigns         Campaign[]
   subscriptions     Subscription[]
   events            PixelEvent[]
   sales             Sale[]
@@ -35,7 +37,7 @@ model AdAccount {
   platform      String   // META | GOOGLE | KWAI | TIKTOK | TABOOLA
   accountId     String   // ID da conta na rede
   accountName   String
-  accessToken   String   // Criptografado
+  accessToken   String?  // Criptografado (preenchido pela integração OAuth)
   refreshToken  String?
   tokenExpiresAt DateTime?
   isConnected   Boolean  @default(false)
@@ -112,8 +114,8 @@ model PixelEvent {
 
   user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, eventId])
   @@index([userId])
-  @@index([eventId])
   @@index([platform])
   @@index([createdAt])
   @@index([eventName])
@@ -144,8 +146,10 @@ model Sale {
   createdAt     DateTime @default(now())
 
   user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  campaign      Campaign? @relation(fields: [campaignId], references: [id])
+  updatedAt     DateTime @default(now()) @updatedAt
+  campaign      Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
 
+  @@unique([userId, orderId])
   @@index([userId])
   @@index([campaignId])
   @@index([saleType])
@@ -169,7 +173,7 @@ model CampaignMetric {
 
   campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
-  @@index([campaignId])
+  @@unique([campaignId, date])
   @@index([date])
 }
 
@@ -214,9 +218,9 @@ model NotificationSetting {
   userId        String
   type          String   // SALE_PENDING | SALE_APPROVED | REPORT
   enabled       Boolean  @default(false)
-  value         String   // TOTAL | PRODUCT | HIDE
+  value         String   @default("TOTAL") // TOTAL | PRODUCT | HIDE
   time          String?  // 08:00 | 12:00 | 18:00 | 23:00
-  profitStatus  String   // RESUMO | DETALHADO
+  profitStatus  String   @default("RESUMO") // RESUMO | DETALHADO
   createdAt     DateTime @default(now())
 
   user          User @relation(fields: [userId], references: [id], onDelete: Cascade)

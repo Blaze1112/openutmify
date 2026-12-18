@@ -1,135 +1,64 @@
+/**
+ * Dados de demonstração para desenvolvimento local.
+ * Credenciais configuráveis por SEED_EMAIL / SEED_PASSWORD (por defeito: demo@openutm.local / demo12345).
+ * Não correr em produção.
+ */
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 
 const prisma = new PrismaClient();
+const EMAIL = process.env.SEED_EMAIL || 'demo@openutm.local';
+const PASSWORD = process.env.SEED_PASSWORD || 'demo12345';
 
 async function main() {
-  const passwordHash = await bcrypt.hash('Didier!semana1973!', 10);
+  if (process.env.NODE_ENV === 'production') throw new Error('Seed desativado em produção');
 
-  const user = await prisma.user.upsert({
-    where: { email: 'matuevampiro123@gmail.com' },
-    update: {},
-    create: {
-      email: 'matuevampiro123@gmail.com',
-      passwordHash,
-      name: 'Semana Ferdinand',
-      role: 'USER',
-    },
+  await prisma.user.deleteMany({ where: { email: EMAIL } });
+  const user = await prisma.user.create({
+    data: { email: EMAIL, passwordHash: await bcrypt.hash(PASSWORD, 10), name: 'Conta Demo' },
   });
 
-  const metaAccount = await prisma.adAccount.create({
-    data: {
-      userId: user.id,
-      platform: 'META',
-      accountId: 'act_123456789',
-      accountName: 'Moz Money - Meta Ads',
-      accessToken: 'encrypted-token-meta',
-      isConnected: true,
-    },
+  const meta = await prisma.adAccount.create({
+    data: { userId: user.id, platform: 'META', accountId: 'act_demo', accountName: 'Demo - Meta Ads' },
+  });
+  const google = await prisma.adAccount.create({
+    data: { userId: user.id, platform: 'GOOGLE', accountId: 'gads_demo', accountName: 'Demo - Google Ads' },
   });
 
-  const googleAccount = await prisma.adAccount.create({
-    data: {
-      userId: user.id,
-      platform: 'GOOGLE',
-      accountId: '123-456-7890',
-      accountName: 'Moz Money - Google Ads',
-      accessToken: 'encrypted-token-google',
-      isConnected: true,
-    },
-  });
-
-  const kwaiAccount = await prisma.adAccount.create({
-    data: {
-      userId: user.id,
-      platform: 'KWAI',
-      accountId: 'kwai_987654',
-      accountName: 'Moz Money - Kwai',
-      accessToken: 'encrypted-token-kwai',
-      isConnected: false,
-    },
-  });
-
-  const campaigns = [
-    { adAccountId: metaAccount.id, name: 'MOZ MONEY 5.0', status: 'ACTIVE', budget: 52.00, platform: 'META', externalId: 'meta_camp_001' },
-    { adAccountId: metaAccount.id, name: 'Pree MOZ MONEY 3.2', status: 'ACTIVE', budget: 32.00, platform: 'META', externalId: 'meta_camp_002' },
-    { adAccountId: googleAccount.id, name: 'Search MOZ MONEY', status: 'PAUSED', budget: 100.00, platform: 'GOOGLE', externalId: 'google_camp_001' },
-  ];
-
-  for (const c of campaigns) {
-    await prisma.campaign.create({ data: c });
-  }
+  const camps = await Promise.all([
+    prisma.campaign.create({ data: { adAccountId: meta.id, name: 'Campanha Demo A', status: 'ACTIVE', budget: 50, platform: 'META', externalId: '1001' } }),
+    prisma.campaign.create({ data: { adAccountId: meta.id, name: 'Campanha Demo B', status: 'ACTIVE', budget: 30, platform: 'META', externalId: '1002' } }),
+    prisma.campaign.create({ data: { adAccountId: google.id, name: 'Search Demo', status: 'PAUSED', budget: 80, platform: 'GOOGLE', externalId: '2001' } }),
+  ]);
 
   const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  for (let i = 0; i < 10; i++) {
-    const date = new Date(today);
-    date.setDate(date.getDate() - i);
-
-    await prisma.sale.create({
-      data: {
-        userId: user.id,
-        product: 'Moz Money - Ganhe dinheiro extra',
-        paymentMethod: i % 2 === 0 ? 'PIX' : 'CARTAO',
-        saleType: 'APROVADA',
-        amount: 99.90,
-        revenue: 99.90,
-        cost: 30.00,
-        profit: 69.90,
-        roas: 3.33,
-        utmSource: 'facebook',
-        utmMedium: 'cpc',
-        utmCampaign: 'MOZ MONEY 5.0',
-        clickId: 'fb_' + i,
-        createdAt: date,
-      },
-    });
+  for (let d = 0; d < 14; d++) {
+    const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - d, 12));
+    for (const c of camps) {
+      const spend = 20 + ((d * 7 + c.name.length) % 30);
+      await prisma.campaignMetric.create({
+        data: { campaignId: c.id, date: day, spend, impressions: spend * 120, clicks: spend * 3, conversions: 2 },
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      const c = camps[(d + i) % camps.length];
+      const status = i === 3 ? (d % 3 === 0 ? 'REEMBOLSADA' : 'PENDENTE') : 'APROVADA';
+      const created = new Date(day.getTime() - 12 * 3600e3 + ((d * 5 + i * 6) % 24) * 3600e3);
+      await prisma.sale.create({
+        data: {
+          userId: user.id, orderId: `demo-${d}-${i}`, campaignId: c.id, product: i % 2 ? 'Produto Demo Pro' : 'Produto Demo',
+          paymentMethod: ['PIX', 'CARTAO', 'BOLETO'][i % 3], saleType: status,
+          amount: i % 2 ? 197 : 97, revenue: i % 2 ? 187 : 92, cost: 10, profit: i % 2 ? 177 : 82, roas: 0,
+          utmSource: c.platform === 'META' ? 'facebook' : 'google', utmMedium: 'cpc', utmCampaign: `${c.name}|${c.externalId}`,
+          createdAt: created,
+        },
+      });
+    }
   }
 
-  await prisma.subscription.create({
-    data: {
-      userId: user.id,
-      plan: 'SCALE',
-      status: 'ACTIVE',
-      salesLimit: 120000,
-      price: 549.90,
-      currency: 'BRL',
-      startedAt: new Date(),
-      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-    },
-  });
-
-  await prisma.notificationSetting.create({
-    data: {
-      userId: user.id,
-      type: 'SALE_APPROVED',
-      enabled: true,
-      value: 'TOTAL',
-      profitStatus: 'DETALHADO',
-    },
-  });
-
-  await prisma.notificationSetting.create({
-    data: {
-      userId: user.id,
-      type: 'REPORT',
-      enabled: true,
-      time: '08:00',
-      profitStatus: 'RESUMO',
-    },
-  });
-
-  console.log('Seed concluído com sucesso!');
-  console.log(`Usuário: ${user.email}`);
-  console.log(`Senha: Didier!semana1973!`);
+  console.log(`Seed concluído. Login: ${EMAIL} (senha definida em SEED_PASSWORD ou a predefinida de desenvolvimento)`);
 }
 
 main()
-  .catch((e) => {
-    console.error(e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+  .catch((e) => { console.error(e); process.exit(1); })
+  .finally(() => prisma.$disconnect());

@@ -1,61 +1,40 @@
 <script>
-  import { Logo, Menu, LayoutDashboard, Facebook, Play, Tiktok, ClipboardList, FileText, BarChart3, Settings, Bell, CreditCard, Share2, ArrowUpRight, LogOut } from 'lucide-svelte';
+  import { page } from '$app/stores';
+  import { LayoutDashboard, Megaphone, Share2, CalendarDays, ShoppingCart, Activity, Plug, UserCog, LogOut, X } from 'lucide-svelte';
+  import { logout } from '$lib/api';
+  export let open = false;
 
-  const sections = [
+  const links = [
     { name: 'Resumo', icon: LayoutDashboard, href: '/dashboard/resumo' },
-    { name: 'Meta', icon: Facebook, href: '/dashboard/meta' },
-    { name: 'Google', icon: Play, href: '/dashboard/google' },
-    { name: 'Kwai', icon: Tiktok, href: '/dashboard/kwai' },
-    { name: 'TikTok', icon: Tiktok, href: '/dashboard/tiktok' },
-    { name: 'Taboola', icon: ClipboardList, href: '/dashboard/taboola' },
+    { name: 'Campanhas', icon: Megaphone, href: '/dashboard/campanhas' },
     { name: 'UTMs', icon: Share2, href: '/dashboard/utms' },
-    { name: 'Integrações', icon: Settings, href: '/dashboard/integrations' },
-    { name: 'Regras', icon: BarChart3, href: '/dashboard/rules' },
-    { name: 'Taxas', icon: CreditCard, href: '/dashboard/taxes' },
-    { name: 'Despesas', icon: FileText, href: '/dashboard/expenses' },
-    { name: 'Relatórios', icon: BarChart3, href: '/dashboard/reports' },
-    { name: 'Pedidos', icon: ShoppingCart, href: '/dashboard/orders' },
-    { name: 'Eventos', icon: Activity, href: '/dashboard/events' },
-    { name: 'Notificações', icon: Bell, href: '/dashboard/notifications' },
+    { name: 'Relatório diário', icon: CalendarDays, href: '/dashboard/relatorios' },
+    { name: 'Pedidos', icon: ShoppingCart, href: '/dashboard/pedidos' },
+    { name: 'Eventos do pixel', icon: Activity, href: '/dashboard/eventos' },
+    { name: 'Integrações', icon: Plug, href: '/dashboard/integracoes' },
+    { name: 'Minha conta', icon: UserCog, href: '/dashboard/conta' },
   ];
-
-  const secondary = [
-    { name: 'Assinatura', icon: CreditCard, href: '/dashboard/subscription' },
-    { name: 'Minha conta', icon: User, href: '/dashboard/account' },
-    { name: 'Avançado', icon: Settings, href: '/dashboard/advanced' },
-    { name: 'Indique e Ganhe 10%', icon: Share2, href: '/dashboard/referral' },
-    { name: 'Suporte', icon: HelpCircle, href: '/dashboard/support' },
-    { name: 'Novidades', icon: Bell, href: '/dashboard/news' },
-    { name: 'Aplicativo', icon: ArrowUpRight, href: '/dashboard/app' },
-  ];
-
-  let active = '/dashboard/resumo';
 </script>
 
-<aside class="fixed left-0 top-0 h-full w-64 bg-utmify-900 border-r border-white/10 z-50">
-  <div class="p-5">
-    <div class="flex items-center gap-2 mb-8">
-      <Logo class="w-7 h-7 text-white" />
-      <span class="text-xl font-bold text-white tracking-tight">utmify</span>
-    </div>
-    <nav class="space-y-1">
-      {#each sections as section}
-        <a href={section.href} class={active === section.href ? 'sidebar-link active' : 'sidebar-link'}>
-          <section.icon class="w-5 h-5" />
-          <span class="text-sm">{section.name}</span>
-        </a>
-      {/each}
-    </nav>
+<aside class="fixed inset-y-0 left-0 z-40 w-60 bg-ink-900 border-r border-white/[0.07] flex flex-col transition-transform lg:translate-x-0 {open ? 'translate-x-0' : '-translate-x-full'}">
+  <div class="h-16 px-5 flex items-center justify-between">
+    <a href="/dashboard/resumo" class="flex items-center gap-2">
+      <span class="w-7 h-7 rounded-lg bg-brand-500 grid place-items-center">
+        <svg viewBox="0 0 32 32" class="w-5 h-5"><path d="M9 20l5-6 4 4 5-7" stroke="white" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="text-white font-semibold tracking-tight">OpenUTM</span>
+    </a>
+    <button class="lg:hidden text-ink-400" on:click={() => (open = false)} aria-label="Fechar menu"><X class="w-5 h-5" /></button>
   </div>
-
-  <div class="absolute bottom-0 w-full p-5 border-t border-white/10">
-    <nav class="space-y-1">
-      {#each secondary as item}
-        <a href={item.href} class="sidebar-link">
-          <item.icon class="w-5 h-5" />
-          <span class="text-sm">{item.name}</span>
-        </a>
-      {/each}
-    </nav>
+  <nav class="flex-1 px-3 space-y-0.5 overflow-y-auto">
+    {#each links as l}
+      <a href={l.href} class="nav-link" class:active={$page.url.pathname.startsWith(l.href)} on:click={() => (open = false)}>
+        <svelte:component this={l.icon} class="w-4 h-4" />{l.name}
+      </a>
+    {/each}
+  </nav>
+  <div class="p-3 border-t border-white/[0.07]">
+    <button class="nav-link w-full" on:click={logout}><LogOut class="w-4 h-4" />Sair</button>
   </div>
 </aside>
+{#if open}<button class="fixed inset-0 bg-black/50 z-30 lg:hidden" on:click={() => (open = false)} aria-label="Fechar menu"></button>{/if}

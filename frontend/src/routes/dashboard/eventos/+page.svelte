@@ -1,133 +1,72 @@
 <script>
-  import { onMount } from 'svelte';
-  import { RefreshCw, Filter, Search, Eye, Search as SearchIcon } from 'lucide-svelte';
+  import { RefreshCw } from 'lucide-svelte';
+  import Empty from '$components/Empty.svelte';
+  import Kpi from '$components/Kpi.svelte';
+  import PeriodPicker from '$components/PeriodPicker.svelte';
+  import { api, int, dt } from '$lib/api';
+  import { range } from '$lib/period';
 
-  let events = [];
-  let loading = true;
-  let filters = {
-    period: 'Hoje',
-    pixel: 'Todos',
-    events: 'Qualquer',
-    platform: 'Todas',
-  };
+  let funnel = null, events = [], total = 0, error = '', loading = false;
+  let eventName = '';
 
-  onMount(async () => {
+  async function load() {
+    loading = true; error = '';
     try {
-      const res = await fetch('/api/events/');
-      if (res.ok) {
-        const data = await res.json();
-        events = data.events || [];
-      }
-    } catch (e) {
-      console.error(e);
-      events = [
-        { id: '1', eventName: 'ViewContent', platform: 'META', pixelId: 'ED_MOZ', status: 'SENT', hasAdClick: true, createdAt: new Date().toISOString(), data: { page: 'Moz Money — Ganha dinheiro extra' } },
-        { id: '2', eventName: 'PageView', platform: 'META', pixelId: 'ED_MOZ', status: 'SENT', hasAdClick: true, createdAt: new Date(Date.now() - 60000).toISOString(), data: { page: 'Saldo aprovado — Moz Money' } },
-        { id: '3', eventName: 'ViewContent', platform: 'META', pixelId: 'ED_MOZ', status: 'SENT', hasAdClick: true, createdAt: new Date(Date.now() - 120000).toISOString(), data: { page: 'Quiz — Moz Money' } },
-      ];
-    }
-    loading = false;
-  });
-
-  const eventTypes = ['PageView', 'ViewContent', 'Lead', 'AddToCart', 'InitiateCheckout', 'Purchase'];
+      const [fu, ev] = await Promise.all([
+        api('/events/funnel', { query: $range }),
+        api('/events', { query: { ...$range, eventName, limit: 100 } }),
+      ]);
+      funnel = fu; ({ events, total } = ev);
+    } catch (e) { error = e.message; }
+    finally { loading = false; }
+  }
+  $: $range, eventName, load();
+  $: maxF = Math.max(1, ...(funnel?.funil.map((f) => f.quantidade) ?? [1]));
+  const path = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return u || '—'; } };
 </script>
 
+<svelte:head><title>Eventos · OpenUTM</title></svelte:head>
+
 <div class="space-y-6">
-  <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-    <div>
-      <h2 class="text-xl font-bold text-white">Eventos</h2>
-      <p class="text-sm text-utmify-400">Visualize os eventos enviados pelos pixels</p>
-    </div>
-    <div class="flex items-center gap-2">
-      <button class="btn-primary flex items-center gap-2">
-        <RefreshCw class="w-4 h-4" /> Atualizar
-      </button>
-    </div>
+  <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+    <div><h1 class="text-xl font-semibold">Eventos do pixel</h1><p class="text-sm text-ink-500">O que o pixel recebeu dos seus sites.</p></div>
+    <div class="flex gap-2"><PeriodPicker /><button class="btn-outline" on:click={load} aria-label="Atualizar"><RefreshCw class="w-4 h-4 {loading ? 'animate-spin' : ''}" /></button></div>
   </div>
-
-  <div class="glass-panel overflow-hidden">
-    <div class="p-4 border-b border-white/10 flex flex-wrap items-center gap-3">
-      <label class="text-xs text-utmify-400">Período de Visualização</label>
-      <select class="bg-utmify-800 border border-white/10 text-white px-3 py-2 rounded-lg text-sm focus:ring-2 ring-utmify-600 outline-none" bind:value={filters.period}>
-        <option>Hoje</option>
-        <option>Últimos 7 dias</option>
-        <option>Últimos 30 dias</option>
-      </select>
-      <label class="text-xs text-utmify-400">Pixel</label>
-      <select class="bg-utmify-800 border border-white/10 text-white px-3 py-2 rounded-lg text-sm focus:ring-2 ring-utmify-600 outline-none" bind:value={filters.pixel}>
-        <option>Todos</option>
-      </select>
-      <label class="text-xs text-utmify-400">Eventos</label>
-      <select class="bg-utmify-800 border border-white/10 text-white px-3 py-2 rounded-lg text-sm focus:ring-2 ring-utmify-600 outline-none" bind:value={filters.events}>
-        <option>Qualquer</option>
-        {#each eventTypes as et}
-          <option value={et}>{et}</option>
-        {/each}
-      </select>
-      <label class="text-xs text-utmify-400">Plataforma</label>
-      <select class="bg-utmify-800 border border-white/10 text-white px-3 py-2 rounded-lg text-sm focus:ring-2 ring-utmify-600 outline-none" bind:value={filters.platform}>
-        <option>Todas</option>
-        <option>Meta</option>
-        <option>Google</option>
-        <option>TikTok</option>
-        <option>Taboola</option>
-        <option>Kwai</option>
-      </select>
+  {#if error}<div class="p-3 rounded-lg bg-danger/10 border border-danger/20 text-danger text-sm">{error}</div>{/if}
+  {#if funnel}
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <Kpi label="Eventos" value={int(funnel.totalEventos)} />
+      <Kpi label="Visitantes únicos" value={int(funnel.visitantesUnicos)} />
+      <Kpi label="Com clique de anúncio" value={int(funnel.comCliqueDeAnuncio)} hint="fbclid, gclid ou ttclid presente" />
     </div>
-
-    <div class="p-4 border-b border-white/10">
-      <div class="flex flex-wrap gap-6 text-xs text-utmify-400">
-        <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-utmify-600"></span> Funil do período</div>
-        <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-white/20"></span> Dados desde 08/09/2026</div>
-      </div>
-      <div class="mt-2 flex gap-4">
-        {#each ['InitiateCheckout', 'Recebidos', 'Não salvos', 'Salvos', 'Não enviados', 'Enviados'] as label}
-          <div class="text-center">
-            <div class="text-xs text-utmify-500">{label}</div>
-            <div class="text-sm font-mono text-white">0</div>
-          </div>
-        {/each}
-      </div>
+    <div class="card">
+      <h2 class="text-sm font-semibold mb-4">Funil</h2>
+      {#each funnel.funil as f}
+        <button class="w-full text-left py-1.5 group" on:click={() => (eventName = eventName === f.evento ? '' : f.evento)}>
+          <div class="flex justify-between text-sm"><span class={eventName === f.evento ? 'text-brand-400' : 'text-white'}>{f.evento}</span><span class="tabular-nums">{int(f.quantidade)}</span></div>
+          <div class="h-2 bg-ink-800 rounded mt-1"><div class="h-full rounded bg-brand-500 group-hover:bg-brand-400" style="width:{(f.quantidade / maxF) * 100}%"></div></div>
+        </button>
+      {:else}<Empty>Nenhum evento ainda. Instale o pixel em <a class="text-brand-400 hover:underline" href="/dashboard/integracoes">Integrações</a>.</Empty>{/each}
     </div>
-
-    <div class="overflow-x-auto">
-      <table class="w-full text-left">
-        <thead>
-          <tr class="border-b border-white/10">
-            {#each ['Data/Hora', 'Status', 'Plataforma', 'Evento', 'Pixel IDs (plataforma)', 'Página', ''] as col}
-              <th class="table-header py-3 px-4">{col}</th>
-            {/each}
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-white/5">
-          {#each events as e}
-            <tr class="hover:bg-white/5 transition-colors">
-              <td class="py-4 px-4 text-utmify-400 text-xs">{new Date(e.createdAt).toLocaleString('pt-BR')}</td>
-              <td class="py-4 px-4">
-                <span class="inline-flex items-center gap-1 px-2 py-1 rounded bg-success/10 text-success text-xs">
-                  <span class="w-1.5 h-1.5 rounded-full bg-success"></span> {e.status}
-                </span>
-              </td>
-              <td class="py-4 px-4 text-utmify-400">{e.platform}</td>
-              <td class="py-4 px-4 font-medium text-white">{e.eventName}</td>
-              <td class="py-4 px-4 text-utmify-400 text-xs">{e.pixelId}</td>
-              <td class="py-4 px-4 text-utmify-400 text-xs">{e.data?.page || '-'}</td>
-              <td class="py-4 px-4">
-                <button class="text-utmify-600 hover:text-white"><Eye class="w-4 h-4" /></button>
-              </td>
+  {/if}
+  <div class="card !p-0 overflow-x-auto">
+    <div class="px-5 pt-4 pb-2 text-sm font-semibold text-white">Últimos eventos {eventName ? `· ${eventName}` : ''} <span class="text-ink-500 font-normal">({total})</span></div>
+    {#if events.length}
+      <table class="table">
+        <thead><tr><th>Data</th><th>Evento</th><th>Página</th><th>utm_source</th><th>utm_campaign</th><th>Clique</th><th>Visitante</th></tr></thead>
+        <tbody>
+          {#each events as e (e.id)}
+            <tr>
+              <td>{dt(e.createdAt)}</td><td class="text-white">{e.eventName}</td>
+              <td class="max-w-[260px] truncate" title={e.data?.url}>{path(e.data?.url)}</td>
+              <td>{e.data?.utm?.utm_source || '—'}</td>
+              <td class="max-w-[200px] truncate">{e.data?.utm?.utm_campaign || '—'}</td>
+              <td>{e.hasAdClick ? '✓' : ''}</td>
+              <td class="font-mono text-xs text-ink-500">{(e.data?.visitorId || '').slice(0, 8)}</td>
             </tr>
           {/each}
-          {#if events.length === 0}
-            <tr>
-              <td colspan="7" class="py-8 text-center text-utmify-500">Nenhum evento encontrado</td>
-            </tr>
-          {/if}
         </tbody>
       </table>
-    </div>
-  </div>
-
-  <div class="p-4 border-t border-white/10 text-xs text-utmify-500">
-    Conta só o que o script no site enviou. Purchase e Initiate Checkout via S2S aparecem na tabela, não no funil.
+    {:else}<Empty />{/if}
   </div>
 </div>

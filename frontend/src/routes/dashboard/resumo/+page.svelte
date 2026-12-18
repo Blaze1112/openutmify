@@ -1,148 +1,129 @@
 <script>
-  import { onMount } from 'svelte';
-  import { BarChart3, TrendingUp, TrendingDown, RefreshCw, Filter, PieChart } from 'lucide-svelte';
-  import KpiCard from '$components/KpiCard.svelte';
+  import { RefreshCw } from 'lucide-svelte';
+  import Kpi from '$components/Kpi.svelte';
+  import Bars from '$components/Bars.svelte';
+  import Empty from '$components/Empty.svelte';
+  import PeriodPicker from '$components/PeriodPicker.svelte';
+  import { api, money, int, pct } from '$lib/api';
+  import { range } from '$lib/period';
 
-  let loading = true;
-  let summary = {
-    faturamentoLiquido: 0,
-    lucro: 0,
-    roas: 0,
-    custoAnuncios: 0,
-    totalVendas: 0,
-    arpu: 0,
-    vendasPorPagamento: {},
-    atualizadoEm: '',
-  };
+  let s = null;
+  let hours = [];
+  let filters = { produtos: [], fontes: [], contas: [] };
+  let f = { platform: '', product: '', source: '', accountId: '' };
+  let loading = false;
+  let error = '';
+  let metric = 'faturamento';
 
-  let profitByHour = [];
-  let filters = {
-    period: 'Hoje',
-    account: 'Qualquer',
-    source: 'Qualquer',
-    platform: 'Qualquer',
-    product: 'Qualquer',
-  };
+  api('/dashboard/filters').then((r) => (filters = r)).catch(() => {});
 
-  onMount(async () => {
+  async function load() {
+    loading = true; error = '';
+    const query = { ...$range, ...f };
     try {
-      const res = await fetch('/api/dashboard/summary');
-      if (res.ok) summary = await res.json();
-    } catch (e) {
-      console.error('Falha ao carregar resumo', e);
-      summary = {
-        faturamentoLiquido: 404.40,
-        lucro: 216.96,
-        roas: 2.16,
-        custoAnuncios: 187.44,
-        totalVendas: 136,
-        arpu: 2.97,
-        vendasPorPagamento: { PIX: { count: 80, revenue: 240.00 }, CARTAO: { count: 44, revenue: 131.55 }, BOLETO: { count: 12, revenue: 32.85 } },
-        atualizadoEm: new Date().toISOString(),
-      };
-    }
-    loading = false;
-
-    profitByHour = Array.from({ length: 24 }, (_, i) => ({
-      hora: `${i.toString().padStart(2, '0')}:00`,
-      lucro: Math.round(Math.random() * 800) / 100,
-      faturamento: Math.round(Math.random() * 1600) / 100,
-      investimento: Math.round(Math.random() * 600) / 100,
-    }));
-  });
-
-  async function refresh() {
-    loading = true;
-    const res = await fetch('/api/dashboard/summary');
-    if (res.ok) summary = await res.json();
-    loading = false;
+      const [sum, h] = await Promise.all([
+        api('/dashboard/summary', { query }),
+        api('/dashboard/profit-by-hour', { query }),
+      ]);
+      s = sum; hours = h.data;
+    } catch (e) { error = e.message; }
+    finally { loading = false; }
   }
+  $: $range, f, load();
+
+  const top = (obj) => Object.entries(obj || {}).sort((a, b) => b[1].revenue - a[1].revenue);
+  $: chart = hours.map((h) => ({ label: h.hora.slice(0, 2), title: h.hora, value: h[metric] }));
 </script>
 
+<svelte:head><title>Resumo · OpenUTM</title></svelte:head>
+
 <div class="space-y-6">
-  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+  <div class="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
     <div>
-      <h2 class="text-xl font-bold text-white">Resumo</h2>
-      <p class="text-sm text-utmify-400">Atualizado {new Date(summary.atualizadoEm || Date.now()).toLocaleString('pt-BR')}</p>
+      <h1 class="text-xl font-semibold">Resumo</h1>
+      <p class="text-sm text-ink-500">{s ? `Atualizado ${new Date(s.atualizadoEm).toLocaleTimeString('pt-BR')}` : 'A carregar…'}</p>
     </div>
-    <div class="flex items-center gap-2">
-      <select class="bg-utmify-800 border border-white/10 text-white px-3 py-2 rounded-lg text-sm focus:ring-2 ring-utmify-600 outline-none">
-        {#each ['Hoje', 'Últimos 7 dias', 'Últimos 30 dias', 'Personalizado'] as p}
-          <option value={p}>{p}</option>
-        {/each}
+    <div class="flex flex-wrap items-center gap-2">
+      <PeriodPicker />
+      <select bind:value={f.platform} aria-label="Plataforma">
+        <option value="">Todas as plataformas</option>
+        {#each ['META', 'GOOGLE', 'TIKTOK', 'KWAI', 'TABOOLA', 'OUTRO'] as p}<option value={p}>{p}</option>{/each}
       </select>
-      <button class="btn-primary flex items-center gap-2" onclick={refresh}>
-        <RefreshCw class="w-4 h-4" /> Atualizar
-      </button>
-      <button class="btn-outline flex items-center gap-2">
-        <Filter class="w-4 h-4" /> Mais filtros
-      </button>
+      <select bind:value={f.accountId} aria-label="Conta">
+        <option value="">Todas as contas</option>
+        {#each filters.contas as c}<option value={c.id}>{c.accountName}</option>{/each}
+      </select>
+      <select bind:value={f.product} aria-label="Produto">
+        <option value="">Todos os produtos</option>
+        {#each filters.produtos as p}<option value={p}>{p}</option>{/each}
+      </select>
+      <select bind:value={f.source} aria-label="Fonte">
+        <option value="">Todas as fontes</option>
+        {#each filters.fontes as p}<option value={p}>{p}</option>{/each}
+      </select>
+      <button class="btn-outline" on:click={load} disabled={loading} aria-label="Atualizar"><RefreshCw class="w-4 h-4 {loading ? 'animate-spin' : ''}" /></button>
     </div>
   </div>
 
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-    <KpiCard label="Faturamento Líquido" value={`$ ${summary.faturamentoLiquido.toFixed(2)}`} />
-    <KpiCard label="Lucro" value={`$ ${summary.lucro.toFixed(2)}`} trend={12} trendType="up" />
-    <KpiCard label="ROAS" value={summary.roas.toFixed(2)} trend={5} trendType="up" />
-    <KpiCard label="MRR" value={`$ ${(summary.faturamentoLiquido * 0.3).toFixed(2)}`} />
-    <KpiCard label="ARR" value={`$ ${(summary.faturamentoLiquido * 0.3 * 12).toFixed(2)}`} />
-    <KpiCard label="Taxa de Churn" value="N/A" />
-    <KpiCard label="Assinantes Ativos" value="0" />
-    <KpiCard label="Custo por Lead" value={`$ ${summary.custoAnuncios > 0 ? (summary.custoAnuncios / summary.totalVendas).toFixed(2) : '0.00'}`} />
-  </div>
+  {#if error}<div class="p-3 rounded-lg bg-danger/10 border border-danger/20 text-danger text-sm">{error}</div>{/if}
 
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-    <div class="lg:col-span-2 glass-panel">
-      <div class="flex items-center justify-between mb-4">
-        <div>
-          <h3 class="text-sm font-semibold text-white">Lucro por Horário</h3>
-          <p class="text-xs text-utmify-400">Lucro + Prejuízo −</p>
-        </div>
-        <div class="flex gap-1">
-          {#each ['Faturamento', 'Investimento', 'Lucro por Hora (acumulado)'] as label, i}
-            <button class={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${i === 0 ? 'bg-white/10 text-white' : 'text-utmify-400 hover:text-white'}`}>
-              {label}
-            </button>
-          {/each}
-        </div>
-      </div>
-      <div class="h-64 flex items-end gap-1 px-2 pb-4">
-        {#each profitByHour as hour}
-          <div class="flex flex-col items-center gap-1">
-            <div class="w-full bg-gradient-to-t from-utmify-600 to-white/10 rounded-t" style:height="{Math.max(10, (hour.lucro / 800) * 100)}%" title="{hour.hora} - $ {hour.lucro}"></div>
-            <span class="text-xs text-utmify-500">{hour.hora.split(':')[0]}</span>
-          </div>
-        {/each}
-      </div>
-      <div class="flex justify-end mt-2">
-        <span class="text-xs text-utmify-400">00:00 — 23:00</span>
-      </div>
+  {#if s}
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <Kpi label="Faturamento líquido" value={money(s.faturamentoLiquido)} hint="Bruto {money(s.faturamentoBruto)}" />
+      <Kpi label="Gastos com anúncios" value={money(s.custoAnuncios)} />
+      <Kpi label="Lucro" value={money(s.lucro)} tone={s.lucro > 0 ? 'good' : s.lucro < 0 ? 'bad' : ''} hint="Margem {pct(s.margem)}" />
+      <Kpi label="ROAS" value={s.roas ? s.roas.toFixed(2) : '—'} />
+      <Kpi label="Vendas aprovadas" value={int(s.totalVendas)} hint="Ticket médio {money(s.ticketMedio)}" />
+      <Kpi label="CPA" value={s.cpa ? money(s.cpa) : '—'} />
+      <Kpi label="Vendas pendentes" value={int(s.pendentes.count)} hint={money(s.pendentes.valor)} />
+      <Kpi label="Reembolsos" value={int(s.reembolsos.count)} hint="Taxa {pct(s.taxaReembolso)} · chargebacks {s.chargebacks.count}" />
     </div>
 
-    <div class="glass-panel">
-      <h3 class="text-sm font-semibold text-white mb-4">Vendas por Pagamento</h3>
-      <div class="space-y-3">
-        {#each Object.entries(summary.vendasPorPagamento) as [method, data]}
-          <div class="flex items-center justify-between">
-            <span class="text-sm text-utmify-400">{method}</span>
-            <span class="text-sm font-mono text-white">$ {data.revenue.toFixed(2)} ({data.count})</span>
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="card lg:col-span-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 class="text-sm font-semibold">Vendas por horário</h2>
+          <div class="flex gap-1 bg-ink-800 rounded-lg p-1">
+            {#each [['faturamento', 'Faturamento'], ['lucro', 'Lucro bruto'], ['vendas', 'Nº vendas']] as [k, l]}
+              <button class="px-2.5 py-1 rounded text-xs {metric === k ? 'bg-ink-600 text-white' : 'text-ink-400 hover:text-white'}" on:click={() => (metric = k)}>{l}</button>
+            {/each}
           </div>
-        {/each}
-        {#if Object.keys(summary.vendasPorPagamento).length === 0}
-          <p class="text-xs text-utmify-500 text-center py-4">Nenhuma venda por aqui</p>
+        </div>
+        {#if hours.some((h) => h.vendas)}
+          <Bars data={chart} format={(v) => (metric === 'vendas' ? int(v) : money(v))} />
+        {:else}
+          <Empty text="Sem vendas aprovadas neste período." />
         {/if}
       </div>
-    </div>
-  </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-    <div class="glass-panel">
-      <h3 class="text-sm font-semibold text-white mb-4">Vendas por Produto</h3>
-      <p class="text-xs text-utmify-500 text-center py-6">Nenhuma venda por aqui</p>
+      <div class="card">
+        <h2 class="text-sm font-semibold mb-4">Por forma de pagamento</h2>
+        {#each top(s.vendasPorPagamento) as [k, v]}
+          <div class="flex justify-between py-1.5 text-sm"><span>{k}</span><span class="text-white tabular-nums">{money(v.revenue)} <span class="text-ink-500">({v.count})</span></span></div>
+        {:else}<Empty />{/each}
+      </div>
     </div>
-    <div class="glass-panel">
-      <h3 class="text-sm font-semibold text-white mb-4">Vendas por Fonte</h3>
-      <p class="text-xs text-utmify-500 text-center py-6">Nenhuma venda por aqui</p>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {#each [['Por produto', s.vendasPorProduto], ['Por fonte (utm_source)', s.vendasPorFonte]] as [title, obj]}
+        <div class="card">
+          <h2 class="text-sm font-semibold mb-4">{title}</h2>
+          {#each top(obj).slice(0, 8) as [k, v]}
+            {@const share = s.faturamentoLiquido ? (v.revenue / s.faturamentoLiquido) * 100 : 0}
+            <div class="py-1.5">
+              <div class="flex justify-between text-sm"><span class="truncate pr-4">{k}</span><span class="text-white tabular-nums">{money(v.revenue)} <span class="text-ink-500">({v.count})</span></span></div>
+              <div class="h-1.5 bg-ink-800 rounded mt-1"><div class="h-full bg-brand-500 rounded" style="width:{share}%"></div></div>
+            </div>
+          {:else}<Empty />{/each}
+        </div>
+      {/each}
     </div>
-  </div>
+
+    {#if !s.totalVendas && !s.pendentes.count && !s.custoAnuncios}
+      <div class="card border-brand-500/30 bg-brand-600/5">
+        <h2 class="text-sm font-semibold">Ainda sem dados?</h2>
+        <p class="text-sm text-ink-400 mt-1">Instale o pixel no seu site e ligue o webhook da sua plataforma de checkout em <a class="text-brand-400 hover:underline" href="/dashboard/integracoes">Integrações</a>.</p>
+      </div>
+    {/if}
+  {/if}
 </div>
