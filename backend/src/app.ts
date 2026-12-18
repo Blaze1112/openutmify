@@ -14,6 +14,9 @@ import utmRoutes from './routes/utm.routes';
 import reportRoutes from './routes/report.routes';
 import saleRoutes from './routes/sale.routes';
 import webhookRoutes from './routes/webhook.routes';
+import metaRoutes from './routes/meta.routes';
+import adsetRoutes from './routes/adset.routes';
+import creativeRoutes from './routes/creative.routes';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -49,6 +52,9 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/utms', utmRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/sales', saleRoutes);
+app.use('/api/meta', metaRoutes);
+app.use('/api/creatives', creativeRoutes);
+app.use('/api', adsetRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Rota não encontrada' });

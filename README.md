@@ -50,6 +50,10 @@ Corpo aceite pelo webhook:
 | GET/POST | `/api/campaigns` · `/api/campaigns/accounts` | campanhas e contas de anúncio |
 | PATCH | `/api/campaigns/:id/status` · `/budget` | ligar/pausar, orçamento |
 | PUT | `/api/campaigns/:id/metrics` | gasto diário `{date, spend, impressions, clicks}` |
+| GET | `/api/campaigns/:id/adsets` | conjuntos e anúncios com gasto, vendas e lucro |
+| PATCH | `/api/adsets/:id/status` · `/api/adsets/:id/budget` · `/api/ads/:id/status` | controlo na Meta |
+| GET | `/api/creatives` | vendas, gasto e lucro por criativo |
+| GET/POST/DELETE | `/api/meta/*` | OAuth, token do sistema, contas de anúncio, importação e sincronização |
 | GET/POST/DELETE | `/api/sales` | pedidos |
 | GET | `/api/utms/report?groupBy=utm_campaign` · `/api/reports/daily` | relatórios |
 | GET | `/api/events` · `/api/events/funnel` | eventos do pixel |
@@ -77,12 +81,21 @@ Dois projectos Vercel a partir deste repositório:
   `FRONTEND_URL` e `PUBLIC_URL` (URL do dashboard).
 - **Dashboard** — Root Directory `frontend`, framework SvelteKit. Variável: `API_URL` (URL do projecto da API).
 
+Meta Ads: defina também `ENCRYPTION_KEY` e `CRON_SECRET` (ver `backend/.env.example`). Para o botão
+"Continuar com o Facebook", crie uma app em developers.facebook.com (produto *Facebook Login for Business*,
+permissões `ads_read`, `ads_management`, `business_management`), registe o URI de redireccionamento
+`https://SEU-DASHBOARD/api/meta/oauth/callback` e defina `META_APP_ID` e `META_APP_SECRET`. Em modo de
+desenvolvimento só funciona para administradores/testadores da app; para clientes externos a Meta exige
+verificação do negócio e revisão da app. Sem app, cada utilizador pode colar um token de utilizador do sistema.
+O ficheiro `backend/vercel.json` agenda uma sincronização diária (06:00 UTC); o dashboard também re-sincroniza
+ao abrir Campanhas se a última tiver mais de 15 minutos.
+
 Migrations: `cd backend && npx prisma migrate deploy` com `DIRECT_URL` definido. As tabelas têm RLS ligado sem
 políticas, para que a API REST pública do Supabase não lhes aceda; só a API (role `prisma`) as lê.
 
 ## Próximos passos
 
-- OAuth e sincronização de gastos com Meta / Google / TikTok (precisa de apps aprovadas em cada rede).
+- Sincronização de gastos com Google / TikTok (a Meta já está feita).
 - Envio de conversões server-side (Meta CAPI, Google Enhanced Conversions) a partir dos eventos e vendas.
 - Mapeamentos dedicados por plataforma de checkout e validação de assinatura dos webhooks.
 - Regras automáticas (pausar por CPA/ROAS), notificações e recuperação de senha por e-mail.

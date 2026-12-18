@@ -2,15 +2,23 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { h, parse, userId, HttpError } from '../lib/http';
 import { getPeriod, num, round2 } from '../lib/period';
+import { setMetaStatus, setMetaBudget } from '../services/meta.service';
+
+const dayStart = (d: Date) => { const x = new Date(d); x.setUTCHours(0, 0, 0, 0); return x; };
+const dayEnd = (d: Date) => { const x = new Date(d); x.setUTCHours(23, 59, 59, 999); return x; };
 
 const PLATFORMS = ['META', 'GOOGLE', 'KWAI', 'TIKTOK', 'TABOOLA', 'OUTRO'] as const;
 
 /** Garante que a campanha pertence ao utilizador autenticado. */
 const ownCampaign = async (uid: string, id: string) => {
-  const c = await prisma.campaign.findFirst({ where: { id, adAccount: { userId: uid } } });
+  const c = await prisma.campaign.findFirst({ where: { id, adAccount: { userId: uid } }, include: { adAccount: true } });
   if (!c) throw new HttpError(404, 'Campanha não encontrada');
   return c;
 };
+
+/** A campanha/conjunto/anúncio está ligado à Meta e pode ser controlado pela API. */
+export const controllable = (acc: { platform: string; connectionId: string | null; isConnected: boolean }, externalId: string | null) =>
+  acc.platform === 'META' && Boolean(acc.connectionId) && acc.isConnected && Boolean(externalId);
 
 export const listCampaigns = h(async (req, res) => {
   const uid = userId(req);
@@ -26,8 +34,9 @@ export const listCampaigns = h(async (req, res) => {
       ...(search ? { name: { contains: search, mode: 'insensitive' as const } } : {}),
     },
     include: {
-      adAccount: { select: { id: true, platform: true, accountName: true, isConnected: true } },
-      metrics: { where: { date: { gte: start, lte: end } } },
+      adAccount: { select: { id: true, platform: true, accountName: true, isConnected: true, connectionId: true, currency: true } },
+      metrics: { where: { date: { gte: dayStart(start), lte: dayEnd(end) } } },
+      _count: { select: { adSets: true } },
       sales: { where: { createdAt: { gte: start, lte: end }, saleType: 'APROVADA' }, select: { revenue: true } },
     },
     orderBy: { updatedAt: 'desc' },
@@ -41,6 +50,7 @@ export const listCampaigns = h(async (req, res) => {
       const revenue = sales.reduce((a, s) => a + num(s.revenue), 0);
       return {
         ...c,
+        canControl: controllable(c.adAccount, c.externalId),
         spend: round2(spend),
         impressions,
         clicks,
@@ -90,18 +100,72 @@ export const createCampaign = h(async (req, res) => {
 export const updateCampaignStatus = h(async (req, res) => {
   const uid = userId(req);
   const { status } = parse(z.object({ status: z.enum(['ACTIVE', 'PAUSED', 'DELETED']) }), req.body);
-  await ownCampaign(uid, req.params.id);
-  // TODO integração: quando a conta estiver ligada via OAuth, propagar o estado para a API da rede.
-  const campaign = await prisma.campaign.update({ where: { id: req.params.id }, data: { status } });
-  res.json({ campaign });
+  const c = await ownCampaign(uid, req.params.id);
+  // "DELETED" só esconde no OpenUTM; ligar/pausar é enviado à Meta quando a conta está ligada.
+  if (status !== 'DELETED' && controllable(c.adAccount, c.externalId)) {
+    await setMetaStatus(uid, c.adAccountId, c.externalId!, status);
+  }
+  const campaign = await prisma.campaign.update({
+    where: { id: c.id },
+    data: { status, ...(status !== 'DELETED' && c.effectiveStatus ? { effectiveStatus: status } : {}) },
+  });
+  res.json({ campaign, syncedWithMeta: status !== 'DELETED' && controllable(c.adAccount, c.externalId) });
 });
 
 export const updateCampaignBudget = h(async (req, res) => {
   const uid = userId(req);
-  const { budget } = parse(z.object({ budget: z.coerce.number().nonnegative() }), req.body);
-  await ownCampaign(uid, req.params.id);
-  const campaign = await prisma.campaign.update({ where: { id: req.params.id }, data: { budget } });
+  const { budget } = parse(z.object({ budget: z.coerce.number().positive('o orçamento tem de ser maior que zero') }), req.body);
+  const c = await ownCampaign(uid, req.params.id);
+  if (controllable(c.adAccount, c.externalId)) {
+    if (!c.budgetType) {
+      throw new HttpError(400, 'Esta campanha usa orçamento nos conjuntos de anúncios (ABO). Altere o orçamento em cada conjunto.');
+    }
+    await setMetaBudget(uid, c.adAccountId, c.externalId!, c.budgetType, budget);
+  }
+  const campaign = await prisma.campaign.update({ where: { id: c.id }, data: { budget } });
   res.json({ campaign });
+});
+
+/** Conjuntos e anúncios de uma campanha, com gasto e vendas no período. */
+export const listAdSets = h(async (req, res) => {
+  const uid = userId(req);
+  const c = await ownCampaign(uid, req.params.id);
+  const { start, end } = getPeriod(req);
+  const sets = await prisma.adSet.findMany({
+    where: { campaignId: c.id },
+    include: {
+      ads: {
+        include: {
+          metrics: { where: { date: { gte: dayStart(start), lte: dayEnd(end) } } },
+          sales: { where: { createdAt: { gte: start, lte: end }, saleType: 'APROVADA' }, select: { revenue: true, cost: true } },
+        },
+        orderBy: { name: 'asc' },
+      },
+    },
+    orderBy: { name: 'asc' },
+  });
+  const can = controllable(c.adAccount, c.externalId);
+  const stats = (spend: number, vendas: number, revenue: number, cost: number) => ({
+    spend: round2(spend), vendas, faturamento: round2(revenue), lucro: round2(revenue - cost - spend),
+    roas: spend > 0 ? round2(revenue / spend) : 0, cpa: vendas && spend ? round2(spend / vendas) : 0,
+  });
+  res.json({
+    campaign: { id: c.id, name: c.name, budgetType: c.budgetType, canControl: can, currency: c.adAccount.currency },
+    adSets: sets.map(({ ads, ...s }) => {
+      const adRows = ads.map(({ metrics, sales, ...a }) => {
+        const spend = metrics.reduce((x, m) => x + num(m.spend), 0);
+        const revenue = sales.reduce((x, v) => x + num(v.revenue), 0);
+        const cost = sales.reduce((x, v) => x + num(v.cost), 0);
+        return { ...a, canControl: can && Boolean(a.externalId), ...stats(spend, sales.length, revenue, cost) };
+      });
+      const t = adRows.reduce((x, a) => ({ spend: x.spend + a.spend, vendas: x.vendas + a.vendas, rev: x.rev + a.faturamento, profit: x.profit + a.lucro }), { spend: 0, vendas: 0, rev: 0, profit: 0 });
+      return {
+        ...s, canControl: can && Boolean(s.externalId), ads: adRows,
+        spend: round2(t.spend), vendas: t.vendas, faturamento: round2(t.rev), lucro: round2(t.profit),
+        roas: t.spend > 0 ? round2(t.rev / t.spend) : 0, cpa: t.vendas && t.spend ? round2(t.spend / t.vendas) : 0,
+      };
+    }),
+  });
 });
 
 const metricSchema = z.object({
@@ -137,6 +201,7 @@ export const listAdAccounts = h(async (req, res) => {
   const accounts = await prisma.adAccount.findMany({
     where: { userId: userId(req) },
     select: { id: true, platform: true, accountId: true, accountName: true, isConnected: true, createdAt: true,
+      connectionId: true, currency: true, lastSyncAt: true, syncError: true,
       _count: { select: { campaigns: true } } },
     orderBy: { createdAt: 'asc' },
   });

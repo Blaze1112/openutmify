@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { h, parse, userId, HttpError } from '../lib/http';
-import { userByApiKey, pick, normalizeStatus, normalizePayment, money, findCampaign } from '../lib/ingest';
+import { userByApiKey, pick, normalizeStatus, normalizePayment, money, attribute } from '../lib/ingest';
 import { salesWhere } from '../lib/sales';
 import { round2 } from '../lib/period';
 
@@ -47,7 +47,7 @@ export const salesWebhook = h(async (req, res) => {
     clickId ??= ev?.clickId ?? undefined;
   }
 
-  const campaign = await findCampaign(uid, utm.utm_campaign, utm.utm_id);
+  const attr = await attribute(uid, utm);
   const createdAtRaw = pick(b, 'created_at', 'createdAt', 'approved_date', 'data.purchase.approved_date');
   const createdAt = createdAtRaw ? new Date(typeof createdAtRaw === 'number' && createdAtRaw < 1e12 ? createdAtRaw * 1000 : createdAtRaw) : new Date();
 
@@ -60,7 +60,7 @@ export const salesWebhook = h(async (req, res) => {
     utmSource: utm.utm_source, utmMedium: utm.utm_medium, utmCampaign: utm.utm_campaign,
     utmContent: utm.utm_content, utmTerm: utm.utm_term,
     clickId: clickId ? String(clickId).slice(0, 500) : undefined,
-    campaignId: campaign?.id ?? null,
+    ...attr,
   };
 
   const existing = await prisma.sale.findUnique({ where: { userId_orderId: { userId: uid, orderId } } });
@@ -68,7 +68,7 @@ export const salesWebhook = h(async (req, res) => {
     ? await prisma.sale.update({ where: { id: existing.id }, data })
     : await prisma.sale.create({ data: { ...data, userId: uid, orderId, createdAt: isNaN(createdAt.getTime()) ? new Date() : createdAt } });
 
-  res.status(existing ? 200 : 201).json({ status: existing ? 'updated' : 'created', id: sale.id, saleType: sale.saleType, attributed: Boolean(campaign) });
+  res.status(existing ? 200 : 201).json({ status: existing ? 'updated' : 'created', id: sale.id, saleType: sale.saleType, attributed: Boolean(attr.campaignId), ad: Boolean(attr.adId) });
 });
 
 export const listSales = h(async (req, res) => {
@@ -96,18 +96,20 @@ const manualSchema = z.object({
   status: z.string().default('approved'),
   utm_source: z.string().optional(),
   utm_campaign: z.string().optional(),
+  utm_medium: z.string().optional(),
+  utm_content: z.string().optional(),
 });
 
 /** Venda manual pelo dashboard (útil para testar ou registar vendas offline). */
 export const createManualSale = h(async (req, res) => {
   const uid = userId(req);
   const b = parse(manualSchema, req.body);
-  const campaign = await findCampaign(uid, b.utm_campaign);
+  const attr = await attribute(uid, b);
   const sale = await prisma.sale.create({
     data: {
       userId: uid, orderId: `manual_${Date.now()}`, product: b.product, amount: b.amount, revenue: b.amount,
       cost: 0, profit: b.amount, roas: 0, paymentMethod: normalizePayment(b.paymentMethod), saleType: normalizeStatus(b.status),
-      utmSource: b.utm_source, utmCampaign: b.utm_campaign, campaignId: campaign?.id,
+      utmSource: b.utm_source, utmCampaign: b.utm_campaign, utmMedium: b.utm_medium, utmContent: b.utm_content, ...attr,
     },
   });
   res.status(201).json({ sale });

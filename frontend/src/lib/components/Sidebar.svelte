@@ -1,13 +1,15 @@
 <script>
   import { page } from '$app/stores';
-  import { LayoutDashboard, Megaphone, Share2, CalendarDays, ShoppingCart, Activity, Plug, UserCog, LogOut, X } from 'lucide-svelte';
+  import { LayoutDashboard, Megaphone, Share2, CalendarDays, ShoppingCart, Activity, Plug, UserCog, LogOut, X, Image, Link2 } from 'lucide-svelte';
   import { logout } from '$lib/api';
   export let open = false;
 
   const links = [
     { name: 'Resumo', icon: LayoutDashboard, href: '/dashboard/resumo' },
     { name: 'Campanhas', icon: Megaphone, href: '/dashboard/campanhas' },
+    { name: 'Criativos', icon: Image, href: '/dashboard/criativos' },
     { name: 'UTMs', icon: Share2, href: '/dashboard/utms' },
+    { name: 'Gerador de UTMs', icon: Link2, href: '/dashboard/gerador-utm' },
     { name: 'Relatório diário', icon: CalendarDays, href: '/dashboard/relatorios' },
     { name: 'Pedidos', icon: ShoppingCart, href: '/dashboard/pedidos' },
     { name: 'Eventos do pixel', icon: Activity, href: '/dashboard/eventos' },

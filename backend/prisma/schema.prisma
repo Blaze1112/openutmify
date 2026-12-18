@@ -10,109 +10,131 @@ datasource db {
 }
 
 model User {
-  id                String    @id @default(uuid())
-  email             String    @unique
-  passwordHash      String
-  name              String
-  role              String    @default("USER")
-  twoFactorEnabled  Boolean   @default(false)
-  twoFactorSecret   String?
-  apiKey            String    @unique @default(uuid())
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  id               String   @id @default(uuid())
+  email            String   @unique
+  passwordHash     String
+  name             String
+  role             String   @default("USER")
+  twoFactorEnabled Boolean  @default(false)
+  twoFactorSecret  String?
+  apiKey           String   @unique @default(uuid())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  adAccounts        AdAccount[]
-  subscriptions     Subscription[]
-  events            PixelEvent[]
-  sales             Sale[]
-  rules             Rule[]
+  adAccounts           AdAccount[]
+  subscriptions        Subscription[]
+  events               PixelEvent[]
+  sales                Sale[]
+  rules                Rule[]
+  metaConnections      MetaConnection[]
   notificationSettings NotificationSetting[]
 
   @@index([email])
 }
 
 model AdAccount {
-  id            String   @id @default(uuid())
-  userId        String
-  platform      String   // META | GOOGLE | KWAI | TIKTOK | TABOOLA
-  accountId     String   // ID da conta na rede
-  accountName   String
-  accessToken   String?  // Criptografado (preenchido pela integração OAuth)
-  refreshToken  String?
+  id             String    @id @default(uuid())
+  userId         String
+  platform       String // META | GOOGLE | KWAI | TIKTOK | TABOOLA
+  accountId      String // ID da conta na rede
+  accountName    String
+  accessToken    String? // Criptografado (preenchido pela integração OAuth)
+  refreshToken   String?
   tokenExpiresAt DateTime?
-  isConnected   Boolean  @default(false)
-  createdAt     DateTime @default(now())
+  isConnected    Boolean   @default(false)
+  connectionId   String? // ligação Meta usada para sincronizar
+  currency       String?
+  timezone       String?
+  lastSyncAt     DateTime?
+  syncError      String?
+  createdAt      DateTime  @default(now())
 
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  campaigns     Campaign[]
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection MetaConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  campaigns  Campaign[]
 
+  @@unique([userId, platform, accountId])
   @@index([userId])
   @@index([platform])
 }
 
 model Campaign {
-  id            String   @id @default(uuid())
-  adAccountId   String
-  name          String
-  status        String   // ACTIVE | PAUSED | DELETED
-  budget        Decimal? // Orçamento diário/total
-  cpaDesired    Decimal?
-  platform      String   // META | GOOGLE | KWAI | TIKTOK | TABOOLA
-  externalId    String?  // ID da campanha na rede
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id              String   @id @default(uuid())
+  adAccountId     String
+  name            String
+  status          String // ACTIVE | PAUSED | DELETED
+  budget          Decimal? // Orçamento diário/total
+  cpaDesired      Decimal?
+  platform        String // META | GOOGLE | KWAI | TIKTOK | TABOOLA
+  externalId      String? // ID da campanha na rede
+  effectiveStatus String?
+  objective       String?
+  budgetType      String? // DAILY | LIFETIME (null = orçamento nos conjuntos)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
-  adAccount     AdAccount @relation(fields: [adAccountId], references: [id], onDelete: Cascade)
-  adSets        AdSet[]
-  sales         Sale[]
-  metrics       CampaignMetric[]
+  adAccount AdAccount        @relation(fields: [adAccountId], references: [id], onDelete: Cascade)
+  adSets    AdSet[]
+  sales     Sale[]
+  metrics   CampaignMetric[]
 
+  @@unique([adAccountId, externalId])
   @@index([adAccountId])
   @@index([platform])
   @@index([status])
 }
 
 model AdSet {
-  id            String   @id @default(uuid())
-  campaignId    String
-  name          String
-  status        String
-  budget        Decimal?
-  externalId    String?
+  id              String   @id @default(uuid())
+  campaignId      String
+  name            String
+  status          String
+  budget          Decimal?
+  budgetType      String? // DAILY | LIFETIME
+  effectiveStatus String?
+  externalId      String?
 
-  campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  ads           Ad[]
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  ads      Ad[]
 
+  @@unique([campaignId, externalId])
   @@index([campaignId])
 }
 
 model Ad {
-  id            String   @id @default(uuid())
-  adSetId       String
-  name          String
-  status        String
-  externalId    String?
+  id              String  @id @default(uuid())
+  adSetId         String
+  name            String
+  status          String
+  effectiveStatus String?
+  externalId      String?
+  creativeId      String?
+  thumbnailUrl    String?
+  previewUrl      String?
 
-  adSet         AdSet @relation(fields: [adSetId], references: [id], onDelete: Cascade)
+  adSet   AdSet      @relation(fields: [adSetId], references: [id], onDelete: Cascade)
+  metrics AdMetric[]
+  sales   Sale[]
 
+  @@unique([adSetId, externalId])
   @@index([adSetId])
 }
 
 model PixelEvent {
-  id            String   @id @default(uuid())
-  userId        String
-  eventName     String   // PageView, ViewContent, AddToCart, InitiateCheckout, Purchase
-  platform      String   // META | GOOGLE | KWAI | TIKTOK | TABOOLA
-  pixelId       String
-  eventId       String   // ID único do evento (dedupe)
-  data          Json     // Payload completo do evento
-  source        String   // CLIENT | S2S
-  status        String   // RECEIVED | SAVED | SENT | FAILED
-  hasAdClick    Boolean  @default(false)
-  clickId       String?  // fbc, gclid, ttclid, etc.
-  createdAt     DateTime @default(now())
+  id         String   @id @default(uuid())
+  userId     String
+  eventName  String // PageView, ViewContent, AddToCart, InitiateCheckout, Purchase
+  platform   String // META | GOOGLE | KWAI | TIKTOK | TABOOLA
+  pixelId    String
+  eventId    String // ID único do evento (dedupe)
+  data       Json // Payload completo do evento
+  source     String // CLIENT | S2S
+  status     String // RECEIVED | SAVED | SENT | FAILED
+  hasAdClick Boolean  @default(false)
+  clickId    String? // fbc, gclid, ttclid, etc.
+  createdAt  DateTime @default(now())
 
-  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, eventId])
   @@index([userId])
@@ -124,19 +146,19 @@ model PixelEvent {
 model Sale {
   id            String   @id @default(uuid())
   userId        String
-  campaignId    String?  // Atribuição por UTM / click ID
+  campaignId    String? // Atribuição por UTM / click ID
   adSetId       String?
   adId          String?
   product       String
   productId     String?
-  orderId       String?  // ID do pedido
-  paymentMethod String   // PIX | CARTAO | BOLETO | OUTROS
-  saleType      String   // APROVADA | PENDENTE | REEMBOLSADA | CHARGEBACK
-  amount        Decimal  // Valor da venda
-  revenue       Decimal  // Receita líquida
-  cost          Decimal  // Gastos com anúncios atribuídos
-  profit        Decimal  // Lucro
-  roas          Decimal  // Return on ad spend
+  orderId       String? // ID do pedido
+  paymentMethod String // PIX | CARTAO | BOLETO | OUTROS
+  saleType      String // APROVADA | PENDENTE | REEMBOLSADA | CHARGEBACK
+  amount        Decimal // Valor da venda
+  revenue       Decimal // Receita líquida
+  cost          Decimal // Gastos com anúncios atribuídos
+  profit        Decimal // Lucro
+  roas          Decimal // Return on ad spend
   utmSource     String?
   utmMedium     String?
   utmCampaign   String?
@@ -145,86 +167,124 @@ model Sale {
   clickId       String?
   createdAt     DateTime @default(now())
 
-  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  updatedAt     DateTime @default(now()) @updatedAt
-  campaign      Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  updatedAt DateTime  @default(now()) @updatedAt
+  campaign  Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  ad        Ad?       @relation(fields: [adId], references: [id], onDelete: SetNull)
 
   @@unique([userId, orderId])
   @@index([userId])
   @@index([campaignId])
+  @@index([adId])
   @@index([saleType])
   @@index([createdAt])
 }
 
 model CampaignMetric {
-  id            String   @id @default(uuid())
-  campaignId    String
-  date          DateTime
-  impressions   Int      @default(0)
-  clicks        Int      @default(0)
-  spend         Decimal  @default(0)
-  conversions   Int      @default(0)
-  cpa           Decimal  @default(0)
-  ctr           Decimal  @default(0)
-  cpc           Decimal  @default(0)
-  cpm           Decimal  @default(0)
-  roas          Decimal  @default(0)
-  createdAt     DateTime @default(now())
+  id          String   @id @default(uuid())
+  campaignId  String
+  date        DateTime
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  spend       Decimal  @default(0)
+  conversions Int      @default(0)
+  cpa         Decimal  @default(0)
+  ctr         Decimal  @default(0)
+  cpc         Decimal  @default(0)
+  cpm         Decimal  @default(0)
+  roas        Decimal  @default(0)
+  createdAt   DateTime @default(now())
 
-  campaign      Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
   @@unique([campaignId, date])
   @@index([date])
 }
 
 model Subscription {
-  id            String   @id @default(uuid())
-  userId        String
-  plan          String   // STARTER | SCALE | ENTERPRISE
-  status        String   // ACTIVE | CANCELED | PAST_DUE
-  salesLimit    Int      // Limite de vendas/mês
-  price         Decimal
-  currency      String   @default("BRL")
-  startedAt     DateTime
-  expiresAt     DateTime?
-  createdAt     DateTime @default(now())
+  id         String    @id @default(uuid())
+  userId     String
+  plan       String // STARTER | SCALE | ENTERPRISE
+  status     String // ACTIVE | CANCELED | PAST_DUE
+  salesLimit Int // Limite de vendas/mês
+  price      Decimal
+  currency   String    @default("BRL")
+  startedAt  DateTime
+  expiresAt  DateTime?
+  createdAt  DateTime  @default(now())
 
-  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([status])
 }
 
 model Rule {
-  id            String   @id @default(uuid())
-  userId        String
-  platform      String   // META | GOOGLE
-  name          String
-  status        String   // ACTIVE | INACTIVE
-  conditions    Json     // Condições da regra
-  actions       Json     // Ações a executar
-  frequency     String   // Diaria | Semanal
-  lastRun       DateTime?
-  createdAt     DateTime @default(now())
+  id         String    @id @default(uuid())
+  userId     String
+  platform   String // META | GOOGLE
+  name       String
+  status     String // ACTIVE | INACTIVE
+  conditions Json // Condições da regra
+  actions    Json // Ações a executar
+  frequency  String // Diaria | Semanal
+  lastRun    DateTime?
+  createdAt  DateTime  @default(now())
 
-  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([platform])
 }
 
 model NotificationSetting {
-  id            String   @id @default(uuid())
-  userId        String
-  type          String   // SALE_PENDING | SALE_APPROVED | REPORT
-  enabled       Boolean  @default(false)
-  value         String   @default("TOTAL") // TOTAL | PRODUCT | HIDE
-  time          String?  // 08:00 | 12:00 | 18:00 | 23:00
-  profitStatus  String   @default("RESUMO") // RESUMO | DETALHADO
-  createdAt     DateTime @default(now())
+  id           String   @id @default(uuid())
+  userId       String
+  type         String // SALE_PENDING | SALE_APPROVED | REPORT
+  enabled      Boolean  @default(false)
+  value        String   @default("TOTAL") // TOTAL | PRODUCT | HIDE
+  time         String? // 08:00 | 12:00 | 18:00 | 23:00
+  profitStatus String   @default("RESUMO") // RESUMO | DETALHADO
+  createdAt    DateTime @default(now())
 
-  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([type])
+}
+
+/// Ligação a um utilizador do Facebook (OAuth) ou a um token de utilizador do sistema.
+model MetaConnection {
+  id          String    @id @default(uuid())
+  userId      String
+  fbUserId    String
+  fbUserName  String
+  accessToken String // encriptado (AES-256-GCM)
+  expiresAt   DateTime?
+  source      String    @default("OAUTH") // OAUTH | TOKEN
+  invalidAt   DateTime? // token recusado pela Meta
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  adAccounts AdAccount[]
+
+  @@unique([userId, fbUserId])
+  @@index([userId])
+}
+
+/// Métricas diárias por anúncio (para saber que criativo vende).
+model AdMetric {
+  id          String   @id @default(uuid())
+  adId        String
+  date        DateTime
+  spend       Decimal  @default(0)
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  ad Ad @relation(fields: [adId], references: [id], onDelete: Cascade)
+
+  @@unique([adId, date])
+  @@index([date])
 }

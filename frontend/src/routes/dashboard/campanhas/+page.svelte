@@ -1,5 +1,8 @@
 <script>
-  import { Plus, RefreshCw, Trash2, DollarSign } from 'lucide-svelte';
+  import { Plus, RefreshCw, Trash2, DollarSign, Pencil, ChevronRight, Facebook } from 'lucide-svelte';
+  import Toggle from '$components/Toggle.svelte';
+  import CampaignTree from '$components/CampaignTree.svelte';
+  import { sym, statusLabel, ago } from '$lib/meta';
   import Modal from '$components/Modal.svelte';
   import Empty from '$components/Empty.svelte';
   import PeriodPicker from '$components/PeriodPicker.svelte';
@@ -18,6 +21,12 @@
   let campForm = { adAccountId: '', name: '', externalId: '', budget: '' };
   let spendForm = { id: '', name: '', date: new Date().toISOString().slice(0, 10), spend: '', impressions: '', clicks: '' };
   let formError = '';
+  let busy = {};
+  let expanded = {};
+  let syncing = {};
+  let notice = '';
+  let budgetModal = false;
+  let budgetForm = { kind: 'campaigns', item: null, currency: null, value: '', reload: null };
 
   async function loadAccounts() { accounts = (await api('/campaigns/accounts')).accounts; }
   async function load() {
@@ -28,15 +37,41 @@
     finally { loading = false; }
   }
   loadAccounts().catch((e) => (error = e.message));
+  // Actualiza gastos da Meta em segundo plano se a última sincronização tiver mais de 15 min
+  api('/meta/sync-stale', { method: 'POST' })
+    .then((r) => { if (r.synced) { load(); loadAccounts(); } })
+    .catch(() => {});
+
+  async function syncAccount(a) {
+    syncing = { ...syncing, [a.id]: true }; error = ''; notice = '';
+    try {
+      const r = await api(`/meta/accounts/${a.id}/sync`, { method: 'POST', body: { days: 30 } });
+      notice = `${a.accountName}: ${r.campaigns} campanhas, ${r.adSets} conjuntos e ${r.ads} anúncios actualizados (últimos 30 dias).`;
+      await Promise.all([loadAccounts(), load()]);
+    } catch (e) { error = e.message; }
+    finally { syncing = { ...syncing, [a.id]: false }; }
+  }
+  const openBudget = (kind, item, currency, reload = load) => {
+    budgetForm = { kind, item, currency, value: item.budget ?? '', reload }; formError = ''; budgetModal = true;
+  };
+  const saveBudget = () => submit(async () => {
+    const { kind, item, value, reload } = budgetForm;
+    await api(`/${kind}/${item.id}/budget`, { method: 'PATCH', body: { budget: Number(value) } });
+    budgetModal = false; notice = 'Orçamento actualizado' + (item.canControl ? ' na Meta.' : '.'); reload?.();
+  });
   $: $range, f, load();
 
   async function toggle(c) {
     const status = c.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
-    try { await api(`/campaigns/${c.id}/status`, { method: 'PATCH', body: { status } }); c.status = status; campaigns = campaigns; }
-    catch (e) { error = e.message; }
+    busy = { ...busy, [c.id]: true }; error = '';
+    try {
+      await api(`/campaigns/${c.id}/status`, { method: 'PATCH', body: { status } });
+      c.status = status; if (c.effectiveStatus) c.effectiveStatus = status; campaigns = campaigns;
+    } catch (e) { error = e.message; }
+    finally { busy = { ...busy, [c.id]: false }; }
   }
   async function remove(c) {
-    if (!confirm(`Arquivar a campanha "${c.name}"?`)) return;
+    if (!confirm(`Esconder a campanha "${c.name}" no OpenUTM? (Na Meta não muda nada.)`)) return;
     await api(`/campaigns/${c.id}/status`, { method: 'PATCH', body: { status: 'DELETED' } }).catch((e) => (error = e.message));
     load();
   }
@@ -72,7 +107,7 @@
   <div class="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
     <div>
       <h1 class="text-xl font-semibold">Campanhas</h1>
-      <p class="text-sm text-ink-500">Vendas atribuídas pelo <code>utm_campaign</code> (nome ou <code>Nome|ID</code>) e gastos por dia.</p>
+      <p class="text-sm text-ink-500">Ligue, pause e mude orçamentos directamente na Meta. Clique numa campanha para ver conjuntos e anúncios.</p>
     </div>
     <div class="flex flex-wrap gap-2">
       <PeriodPicker />
@@ -85,11 +120,15 @@
   </div>
 
   {#if error}<div class="p-3 rounded-lg bg-danger/10 border border-danger/20 text-danger text-sm">{error}</div>{/if}
+  {#if notice}<div class="p-3 rounded-lg bg-success/10 border border-success/20 text-success text-sm">{notice}</div>{/if}
 
   <div class="card">
     <div class="flex items-center justify-between mb-3">
       <h2 class="text-sm font-semibold">Contas de anúncio</h2>
-      <button class="btn-outline !py-1.5" on:click={() => { formError = ''; accModal = true; }}><Plus class="w-4 h-4" />Conta</button>
+      <div class="flex gap-2">
+        <a href="/dashboard/integracoes/meta" class="btn-primary !py-1.5"><Facebook class="w-4 h-4" />Ligar Meta</a>
+        <button class="btn-outline !py-1.5" on:click={() => { formError = ''; accModal = true; }}><Plus class="w-4 h-4" />Conta manual</button>
+      </div>
     </div>
     <div class="flex flex-wrap gap-2">
       {#each accounts as a}
@@ -97,10 +136,14 @@
           <span class="badge bg-brand-600/20 text-brand-400">{a.platform}</span>
           <span class="text-white">{a.accountName}</span>
           <span class="text-ink-500 text-xs">{a._count.campaigns} camp.</span>
+          {#if a.connectionId}
+            <span class="text-xs {a.syncError ? 'text-danger' : 'text-ink-500'}" title={a.syncError || ''}>{a.syncError ? 'erro na sincronização' : `sinc. ${ago(a.lastSyncAt)}`}</span>
+            <button class="p-1 text-ink-400 hover:text-white" on:click={() => syncAccount(a)} disabled={syncing[a.id]} title="Sincronizar com a Meta (30 dias)"><RefreshCw class="w-3.5 h-3.5 {syncing[a.id] ? 'animate-spin' : ''}" /></button>
+          {/if}
           <button class="p-1 text-ink-500 hover:text-danger" on:click={() => delAccount(a)} aria-label="Remover conta"><Trash2 class="w-3.5 h-3.5" /></button>
         </div>
       {:else}
-        <p class="text-sm text-ink-500">Adicione uma conta de anúncio para registar campanhas e gastos.</p>
+        <p class="text-sm text-ink-500">Ligue a sua conta da Meta para importar campanhas e gastos automaticamente, ou adicione uma conta manual.</p>
       {/each}
     </div>
   </div>
@@ -115,27 +158,40 @@
         </tr></thead>
         <tbody>
           {#each campaigns as c (c.id)}
-            <tr>
+            {@const cur = sym(c.adAccount.currency)}
+            <tr class="cursor-pointer" on:click={() => (expanded = { ...expanded, [c.id]: !expanded[c.id] })}>
               <td>
-                <button class="relative w-10 h-5 rounded-full transition {c.status === 'ACTIVE' ? 'bg-success' : 'bg-ink-600'}" on:click={() => toggle(c)} aria-label="Ligar/desligar campanha">
-                  <span class="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition {c.status === 'ACTIVE' ? 'translate-x-5' : ''}"></span>
-                </button>
+                <div class="flex items-center gap-2">
+                  <ChevronRight class="w-4 h-4 text-ink-500 transition {expanded[c.id] ? 'rotate-90' : ''}" />
+                  <Toggle on={c.status === 'ACTIVE'} busy={busy[c.id]} label="Ligar/pausar campanha" on:toggle={() => toggle(c)} />
+                </div>
               </td>
-              <td class="text-white max-w-[260px] truncate" title={c.name}>{c.name}{#if c.externalId}<span class="text-ink-500 text-xs"> · {c.externalId}</span>{/if}</td>
-              <td><span class="badge bg-ink-700 text-ink-300">{c.platform}</span></td>
-              <td class="text-right">{c.budget ? money(c.budget) : '—'}</td>
-              <td class="text-right">{money(c.spend)}</td>
+              <td class="text-white max-w-[280px]">
+                <div class="truncate" title={c.name}>{c.name}</div>
+                {#if c.canControl && c.effectiveStatus && c.effectiveStatus !== c.status}<span class="badge {statusLabel(c.effectiveStatus)[1]}">{statusLabel(c.effectiveStatus)[0]}</span>{/if}
+              </td>
+              <td><span class="badge {c.canControl ? 'bg-brand-600/20 text-brand-400' : 'bg-ink-700 text-ink-300'}" title={c.canControl ? 'Ligada à API da Meta' : 'Manual'}>{c.platform}{c.canControl ? ' · API' : ''}</span></td>
+              <td class="text-right">
+                {#if c.budget}{money(c.budget, cur)}{#if c.budgetType === 'LIFETIME'}<span class="text-ink-500 text-xs"> total</span>{/if}{:else if c.canControl}<span class="text-ink-500 text-xs">nos conjuntos</span>{:else}—{/if}
+                {#if !c.canControl || c.budgetType}<button class="ml-1 p-1 text-ink-500 hover:text-white" title="Alterar orçamento" on:click|stopPropagation={() => openBudget('campaigns', c, c.adAccount.currency)}><Pencil class="w-3.5 h-3.5" /></button>{/if}
+              </td>
+              <td class="text-right">{money(c.spend, cur)}</td>
               <td class="text-right">{int(c.vendas)}</td>
-              <td class="text-right">{c.cpa ? money(c.cpa) : '—'}</td>
-              <td class="text-right">{money(c.faturamento)}</td>
-              <td class="text-right {c.lucro > 0 ? 'text-success' : c.lucro < 0 ? 'text-danger' : ''}">{money(c.lucro)}</td>
+              <td class="text-right">{c.cpa ? money(c.cpa, cur) : '—'}</td>
+              <td class="text-right">{money(c.faturamento, cur)}</td>
+              <td class="text-right {c.lucro > 0 ? 'text-success' : c.lucro < 0 ? 'text-danger' : ''}">{money(c.lucro, cur)}</td>
               <td class="text-right">{c.roas ? c.roas.toFixed(2) : '—'}</td>
               <td class="text-right">{c.impressions ? pct(c.ctr) : '—'}</td>
               <td class="text-right">
-                <button class="p-1.5 text-ink-400 hover:text-white" title="Registar gasto do dia" on:click={() => openSpend(c)}><DollarSign class="w-4 h-4" /></button>
-                <button class="p-1.5 text-ink-400 hover:text-danger" title="Arquivar" on:click={() => remove(c)}><Trash2 class="w-4 h-4" /></button>
+                {#if !c.canControl}<button class="p-1.5 text-ink-400 hover:text-white" title="Registar gasto do dia" on:click|stopPropagation={() => openSpend(c)}><DollarSign class="w-4 h-4" /></button>{/if}
+                <button class="p-1.5 text-ink-400 hover:text-danger" title="Esconder no OpenUTM" on:click|stopPropagation={() => remove(c)}><Trash2 class="w-4 h-4" /></button>
               </td>
             </tr>
+            {#if expanded[c.id]}
+              <tr><td colspan="12" class="!p-0 !whitespace-normal">
+                <CampaignTree campaignId={c.id} on:budget={(e) => openBudget(e.detail.kind, e.detail.item, e.detail.currency, e.detail.reload)} />
+              </td></tr>
+            {/if}
           {/each}
         </tbody>
       </table>
@@ -180,6 +236,25 @@
       <div><label for="sc">Cliques</label><input id="sc" type="number" min="0" bind:value={spendForm.clicks} class="w-full" /></div>
     </div>
     <p class="text-xs text-ink-500">Se já existir um registo para este dia, é substituído.</p>
+    <button class="btn-primary w-full">Guardar</button>
+  </form>
+</Modal>
+
+<Modal bind:open={budgetModal} title="Orçamento · {budgetForm.item?.name ?? ''}">
+  <form on:submit|preventDefault={saveBudget} class="space-y-3">
+    {#if formError}<p class="text-danger text-sm">{formError}</p>{/if}
+    <div>
+      <label for="bv">Novo orçamento {budgetForm.item?.budgetType === 'LIFETIME' ? 'total' : 'diário'} ({sym(budgetForm.currency)})</label>
+      <input id="bv" type="number" step="0.01" min="1" bind:value={budgetForm.value} required class="w-full" />
+    </div>
+    {#if budgetForm.item?.budget}
+      <div class="flex gap-2">
+        {#each [-20, 20, 50] as p}
+          <button type="button" class="btn-outline !py-1 text-xs" on:click={() => (budgetForm.value = Math.round(budgetForm.item.budget * (1 + p / 100) * 100) / 100)}>{p > 0 ? '+' : ''}{p}%</button>
+        {/each}
+      </div>
+    {/if}
+    {#if budgetForm.item?.canControl}<p class="text-xs text-ink-500">A alteração é enviada à Meta de imediato. Mudanças grandes e frequentes podem fazer a campanha voltar à fase de aprendizagem.</p>{/if}
     <button class="btn-primary w-full">Guardar</button>
   </form>
 </Modal>

@@ -1,5 +1,6 @@
 import { prisma } from '../utils/prisma';
 import { HttpError } from './http';
+import { idFromUtm } from './meta';
 
 export const userByApiKey = async (key: unknown) => {
   if (typeof key !== 'string' || key.length < 10) throw new HttpError(401, 'Chave de API inválida');
@@ -57,4 +58,30 @@ export const findCampaign = async (uid: string, utmCampaign?: string | null, utm
     },
     select: { id: true },
   });
+};
+
+/**
+ * Atribui uma venda a anúncio → conjunto → campanha a partir das UTMs.
+ * Convenção dos parâmetros de URL da Meta (ver gerador de UTMs):
+ *   utm_campaign = {{campaign.name}}|{{campaign.id}}
+ *   utm_medium   = {{adset.name}}|{{adset.id}}
+ *   utm_content  = {{ad.name}}|{{ad.id}}
+ */
+export const attribute = async (
+  uid: string,
+  utm: { utm_campaign?: string | null; utm_medium?: string | null; utm_content?: string | null; utm_id?: string | null },
+): Promise<{ campaignId: string | null; adSetId: string | null; adId: string | null }> => {
+  const owner = { campaign: { adAccount: { userId: uid } } };
+  const adExt = idFromUtm(utm.utm_content);
+  if (adExt) {
+    const ad = await prisma.ad.findFirst({ where: { externalId: adExt, adSet: owner }, select: { id: true, adSetId: true, adSet: { select: { campaignId: true } } } });
+    if (ad) return { campaignId: ad.adSet.campaignId, adSetId: ad.adSetId, adId: ad.id };
+  }
+  const setExt = idFromUtm(utm.utm_medium);
+  if (setExt) {
+    const set = await prisma.adSet.findFirst({ where: { externalId: setExt, ...owner }, select: { id: true, campaignId: true } });
+    if (set) return { campaignId: set.campaignId, adSetId: set.id, adId: null };
+  }
+  const c = await findCampaign(uid, utm.utm_campaign, utm.utm_id);
+  return { campaignId: c?.id ?? null, adSetId: null, adId: null };
 };

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import {
   listCampaigns, getCampaign, createCampaign, updateCampaignStatus, updateCampaignBudget,
-  upsertMetric, listAdAccounts, createAdAccount, deleteAdAccount,
+  upsertMetric, listAdAccounts, createAdAccount, deleteAdAccount, listAdSets,
 } from '../controllers/campaign.controller';
 import { authenticate } from '../middleware/auth';
 
@@ -17,5 +17,6 @@ router.get('/:id', getCampaign);
 router.patch('/:id/status', updateCampaignStatus);
 router.patch('/:id/budget', updateCampaignBudget);
 router.put('/:id/metrics', upsertMetric);
+router.get('/:id/adsets', listAdSets);
 
 export default router;

@@ -64,7 +64,7 @@ openutm.track('InitiateCheckout', { value: 97 });`;
 
   <section class="card space-y-3">
     <h2 class="font-semibold">Nomeie as campanhas para atribuição automática</h2>
-    <p class="text-sm text-ink-400">Nos anúncios, use <code>utm_campaign=&#123;&#123;campaign.name&#125;&#125;|&#123;&#123;campaign.id&#125;&#125;</code> (Meta) e crie a campanha em <a href="/dashboard/campanhas" class="text-brand-400 hover:underline">Campanhas</a> com o mesmo nome ou ID. Registe o gasto diário para ver lucro e ROAS.</p>
+    <p class="text-sm text-ink-400">Use o <a href="/dashboard/gerador-utm" class="text-brand-400 hover:underline">Gerador de UTMs</a> e cole o resultado nos parâmetros de URL dos anúncios. Com a Meta ligada, campanhas, gastos e criativos são importados sozinhos; noutras redes, crie a campanha em <a href="/dashboard/campanhas" class="text-brand-400 hover:underline">Campanhas</a> com o mesmo nome ou ID e registe o gasto diário.</p>
   </section>
 
   <section class="card space-y-3">
@@ -76,8 +76,10 @@ openutm.track('InitiateCheckout', { value: 97 });`;
     {#if msg}<p class="text-sm text-success">{msg}</p>{/if}
   </section>
 
-  <section class="card">
-    <h2 class="font-semibold">Ligação directa às redes de anúncios</h2>
-    <p class="text-sm text-ink-400 mt-1">A importação automática de gastos e o ligar/desligar campanhas na Meta, Google e TikTok precisam de uma app aprovada em cada rede. Até lá, os gastos registam-se em <a href="/dashboard/campanhas" class="text-brand-400 hover:underline">Campanhas</a>.</p>
-  </section>
+  <a href="/dashboard/integracoes/meta" class="card flex items-center gap-4 hover:border-brand-500/50 transition">
+    <span class="w-10 h-10 rounded-lg bg-brand-600/20 grid place-items-center text-brand-400 font-bold">f</span>
+    <div class="flex-1"><h2 class="font-semibold">Meta Ads (Facebook e Instagram)</h2>
+      <p class="text-sm text-ink-400">Importar gastos e criativos, ligar e pausar campanhas e mudar orçamentos.</p></div>
+    <span class="text-brand-400 text-sm">Configurar →</span>
+  </a>
 </div>
